@@ -242,7 +242,7 @@ pub fn b64_encode(data: &[u8]) -> String {
 // ---------- minimal protobuf ----------
 
 #[derive(Debug, Clone, PartialEq)]
-enum PbVal {
+pub enum PbVal {
     Var(u64),
     Bytes(Vec<u8>),
 }
@@ -293,7 +293,7 @@ fn pb_read_varint(body: &[u8], pos: &mut usize) -> Option<u64> {
     None
 }
 
-fn pb_fields(body: &[u8]) -> Vec<(u32, PbVal)> {
+pub fn pb_fields(body: &[u8]) -> Vec<(u32, PbVal)> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos < body.len() {
@@ -331,14 +331,14 @@ fn pb_first<'a>(fields: &'a [(u32, PbVal)], want: u32) -> Option<&'a PbVal> {
     fields.iter().find(|(f, _)| *f == want).map(|(_, v)| v)
 }
 
-fn pb_bytes_of(fields: &[(u32, PbVal)], want: u32) -> Option<&[u8]> {
+pub fn pb_bytes_of(fields: &[(u32, PbVal)], want: u32) -> Option<&[u8]> {
     match pb_first(fields, want) {
         Some(PbVal::Bytes(b)) => Some(b),
         _ => None,
     }
 }
 
-fn pb_string_of(fields: &[(u32, PbVal)], want: u32) -> String {
+pub fn pb_string_of(fields: &[(u32, PbVal)], want: u32) -> String {
     pb_bytes_of(fields, want)
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default()
@@ -1305,6 +1305,207 @@ pub fn add_to_album(
 
 pub fn is_album_key(s: &str) -> bool {
     s.len() > 6 && s.starts_with("AF1Qip")
+}
+
+
+// ---------- Live Photo components + blueprint commit ----------
+
+pub const RESULT_ITEM_MASK_B64: &str = "CnsKAggBEAEaAggBIgIIASoQCgIIARICCAEaAggBIgIIATICCAGCAQIIAYoBAggBmgECCAGiAQIIAaoBCggBKgIgATICCAHKAQIIAfIBBggBEgIIAfoBAggBggICCAGKAgQKAggBkgIGCAESAggBogICCAGqAgC6AgDCAgAQASpiCAESKggBEhIIARoGCAESAggBIgQIASIAKAEiBggBEgIQASoGCAESAggBMAE4ARoWCAESDAgBGgIIASICCAEoARoCCAEwASIKCAESBggBEgIIASoOCgQIATABEgYIARICCAE6AggBQgIIAUoKCAESAggBGgISAFoSEgIIARoCCAEiCAgBEgQIARACYgIIAXISEgIIARoCCAEiCAgBEgQIARACeggKAggBIgIIAYoBBAoCCAGSAQQIARABqgECCgA=";
+
+pub fn b64_decode(s: &str) -> Vec<u8> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = s.bytes().filter(|b| val(*b).is_some()).collect();
+    let mut out = Vec::new();
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c).unwrap_or(0) << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    out
+}
+
+// Upload one component (token + PUT) and return its RAW Scotty envelope plus
+// SHA-1. Used by Live Photo pairing; the envelope is never re-encoded.
+pub fn upload_component_raw(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    path: &Path,
+) -> Result<(Vec<u8>, [u8; 20]), String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read file: {e}"))?;
+    let size = meta.len();
+    let sha1 = sha1_file(path).map_err(|e| format!("cannot hash file: {e}"))?;
+    let lang = if cred.lang.is_empty() { "en_US" } else { &cred.lang };
+    let upload_id = {
+        let auth = ensure_bearer(cred, cache)?;
+        let hash_header = format!("sha1={}", b64_encode(&sha1));
+        let headers = photos_headers(
+            &auth,
+            lang,
+            &[
+                ("Content-Type", "application/x-protobuf"),
+                ("X-Goog-Hash", &hash_header),
+                ("X-Upload-Content-Length", &size.to_string()),
+            ],
+        );
+        let resp = curl_req(
+            "POST",
+            UPLOAD_URL,
+            &headers,
+            Some(ReqBody::Bytes(build_get_upload_token(size))),
+            30,
+        )
+        .ok_or("could not start upload session (network)")?;
+        if !(200..300).contains(&resp.status) {
+            return Err(format!("could not start upload session (HTTP {})", resp.status));
+        }
+        header_get(&resp, "x-guploader-uploadid")
+            .map(|v| v.to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or("upload session response missing upload id")?
+    };
+    let put_url = format!("{UPLOAD_URL}?upload_id={upload_id}");
+    let mut last_err = String::new();
+    for attempt in 0..4u32 {
+        let auth = ensure_bearer(cred, cache)?;
+        let headers = photos_headers(&auth, lang, &[("Content-Type", "")]);
+        match curl_req("PUT", &put_url, &headers, Some(ReqBody::File(path.to_path_buf())), 0) {
+            Some(resp) if (200..300).contains(&resp.status) => {
+                parse_scotty_token(&resp.body)?;
+                return Ok((resp.body, sha1));
+            }
+            Some(resp) => last_err = format!("upload PUT failed (HTTP {})", resp.status),
+            None => last_err = "upload PUT failed (network)".into(),
+        }
+        if attempt < 3 {
+            sleep_backoff(attempt);
+        }
+    }
+    Err(last_err)
+}
+
+fn upload_timestamp(secs: i64, nanos: u32) -> Vec<u8> {
+    let mut out = pb_varint_field(1, secs as u64);
+    out.extend(pb_varint_field(2, nanos as u64));
+    out
+}
+
+fn blueprint_request(
+    blueprint: Vec<u8>,
+    model: &str,
+) -> Vec<u8> {
+    let mut out = pb_bytes_field(1, &blueprint);
+    out.extend(pb_bytes_field(2, &device_info(model)));
+    out.extend(pb_bytes_field(5, &b64_decode(RESULT_ITEM_MASK_B64)));
+    out
+}
+
+pub fn build_live_photo_create(
+    photo_raw: &[u8],
+    photo_sha1: &[u8; 20],
+    file_name: &str,
+    secs: i64,
+    nanos: u32,
+    storage_policy: i64,
+    video_raw: &[u8],
+    video_sha1: &[u8; 20],
+    model: &str,
+) -> Vec<u8> {
+    let ts = upload_timestamp(secs, nanos);
+    let mut bp = pb_bytes_field(1, photo_raw);
+    bp.extend(pb_bytes_field(2, file_name.as_bytes()));
+    bp.extend(pb_bytes_field(3, photo_sha1));
+    bp.extend(pb_bytes_field(5, &ts));
+    bp.extend(pb_bytes_field(6, &ts));
+    bp.extend(pb_varint_field(7, storage_policy as u64));
+    bp.extend(pb_varint_field(10, 1));
+    let mut lp = pb_bytes_field(1, video_raw);
+    lp.extend(pb_bytes_field(2, video_sha1));
+    bp.extend(pb_bytes_field(24, &lp));
+    blueprint_request(bp, model)
+}
+
+pub fn build_live_photo_reconcile(
+    video_raw: &[u8],
+    video_sha1: &[u8; 20],
+    video_file_name: &str,
+    photo_sha1: &[u8; 20],
+    secs: i64,
+    nanos: u32,
+    storage_policy: i64,
+    model: &str,
+) -> Vec<u8> {
+    let ts = upload_timestamp(secs, nanos);
+    let mut bp = pb_bytes_field(1, video_raw);
+    bp.extend(pb_bytes_field(2, video_file_name.as_bytes()));
+    bp.extend(pb_bytes_field(3, video_sha1));
+    bp.extend(pb_bytes_field(5, &ts));
+    bp.extend(pb_bytes_field(6, &ts));
+    bp.extend(pb_varint_field(7, storage_policy as u64));
+    bp.extend(pb_varint_field(10, 1));
+    let mut rec = pb_varint_field(2, 1);
+    rec.extend(pb_bytes_field(3, photo_sha1));
+    bp.extend(pb_bytes_field(9, &rec));
+    blueprint_request(bp, model)
+}
+
+pub fn commit_blueprint(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    body: &[u8],
+) -> Result<String, String> {
+    let lang = if cred.lang.is_empty() { "en_US" } else { &cred.lang };
+    let mut last_err = String::new();
+    for attempt in 0..4u32 {
+        let auth = ensure_bearer(cred, cache)?;
+        let headers = photos_headers(
+            &auth,
+            lang,
+            &[
+                ("Content-Type", "application/x-protobuf"),
+                ("x-goog-ext-173412678-bin", "CgcIAhClARgC"),
+                ("x-goog-ext-174067345-bin", "CgIIAg=="),
+            ],
+        );
+        match curl_req("POST", COMMIT_URL, &headers, Some(ReqBody::Bytes(body.to_vec())), 30) {
+            Some(resp) if (200..300).contains(&resp.status) => {
+                let key = parse_create_media_key(&resp.body);
+                if key.is_empty() {
+                    return Err("commit succeeded without a media key".into());
+                }
+                return Ok(key);
+            }
+            Some(resp) if resp.status == 429 || resp.status >= 500 => {
+                last_err = format!("commit failed (HTTP {})", resp.status);
+                if attempt < 3 {
+                    retry_sleep(&resp, attempt);
+                    continue;
+                }
+            }
+            Some(resp) => return Err(format!("commit failed (HTTP {})", resp.status)),
+            None => last_err = "commit failed (network)".into(),
+        }
+        if attempt < 3 {
+            sleep_backoff(attempt);
+        }
+    }
+    Err(last_err)
 }
 
 pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (bool, String) {

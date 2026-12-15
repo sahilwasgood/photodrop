@@ -77,8 +77,9 @@ and return the existing mediaKey (`--force` uploads anyway).
 
 ## Limitations (honest)
 
-- Apple Live Photos pairing is not ported yet; paired files upload as
-  individual photo/video files.
+- Apple Live Photos pairing is supported (`--pair-live-photos`, metadata
+  and filename modes, update-existing reconcile); it has unit tests with
+  synthetic fixtures but no live-device verification yet.
 - Credentials carrying token-binding (`token_binding_alias`, from ADB imports)
   are unsupported; fresh credentials from `creds add` don't have one.
 - Sequential uploads only (one file at a time); correctness over concurrency.

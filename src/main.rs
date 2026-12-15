@@ -3,6 +3,7 @@
 // dedup hash-check, Scotty PUT, protobuf commit); no external helper binary.
 
 mod uploader;
+mod livephoto;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,8 @@ fn print_help() {
          \x20 --date-from-filename     media date from filename (e.g. IMG_20240709_182027.jpg)\n\
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
+         \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\
+         \x20 --upload-incomplete-live-photos  upload unpaired halves as singles\n\
          \n\
          Sign-in: open Sync robot in gphotos / GoogleUnlimited, or paste an\n\
          EmbeddedSetup oauth_token with: photodrop creds add -"
@@ -254,6 +257,10 @@ struct UploadArgs {
     date_from_filename: bool,
     disable_filter: bool,
     dry_run: bool,
+    pair_live_photos: bool,
+    upload_incomplete: bool,
+    update_existing: bool,
+    ignore_metadata: bool,
 }
 
 fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
@@ -270,6 +277,10 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         date_from_filename: false,
         disable_filter: false,
         dry_run: false,
+        pair_live_photos: false,
+        upload_incomplete: false,
+        update_existing: false,
+        ignore_metadata: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -287,6 +298,10 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--date-from-filename" => out.date_from_filename = true,
             "--disable-filter" => out.disable_filter = true,
             "--dry-run" => out.dry_run = true,
+            "--pair-live-photos" => out.pair_live_photos = true,
+            "--upload-incomplete-live-photos" => out.upload_incomplete = true,
+            "--update-existing-photos-to-live" => out.update_existing = true,
+            "--ignore-apple-metadata" => out.ignore_metadata = true,
             "--account" => out.account = next(&mut i)?,
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
@@ -540,6 +555,18 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         eprintln!("usage: photodrop upload [options] <file|dir>...");
         return ExitCode::from(2);
     }
+    if !opts.pair_live_photos {
+        for (on, name) in [
+            (opts.update_existing, "--update-existing-photos-to-live"),
+            (opts.ignore_metadata, "--ignore-apple-metadata"),
+            (opts.upload_incomplete, "--upload-incomplete-live-photos"),
+        ] {
+            if on {
+                eprintln!("{name} requires --pair-live-photos");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     for p in &opts.paths {
         if let Err(e) = std::fs::metadata(p) {
             eprintln!("invalid upload path {:?}: {e}", p.to_string_lossy());
@@ -591,42 +618,97 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     let mut results = Vec::new();
     let mut succeeded_keys: Vec<(PathBuf, String)> = Vec::new();
     let (mut succeeded, mut failed, mut skipped) = (0usize, 0usize, 0usize);
-    for f in &files {
-        let ts_override = if opts.date_from_filename {
-            date_from_filename(f)
-        } else {
-            None
-        };
-        let up_opts = UploadOpts {
-            force: opts.force,
-            timestamp_override: ts_override,
-        };
-        match uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts) {
-            Ok(outcome) if outcome.existing => {
-                skipped += 1;
-                succeeded_keys.push((f.clone(), outcome.media_key.clone()));
-                results.push(serde_json::json!({
-                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                    "success": false, "skipped": true, "mediaKey": outcome.media_key,
-                }));
-            }
-            Ok(outcome) => {
-                succeeded += 1;
-                succeeded_keys.push((f.clone(), outcome.media_key.clone()));
-                results.push(serde_json::json!({
-                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                    "success": true, "mediaKey": outcome.media_key,
-                }));
-                if opts.delete {
-                    let _ = std::fs::remove_file(f);
+
+    let classified = if opts.pair_live_photos {
+        livephoto::classify(&files, opts.ignore_metadata, !opts.upload_incomplete)
+    } else {
+        livephoto::Classified {
+            work: files.iter().cloned().map(livephoto::Work::Single).collect(),
+            warnings: vec![],
+        }
+    };
+    let warnings = classified.warnings;
+    for work in &classified.work {
+        match work {
+            livephoto::Work::Single(f) => {
+                let ts_override = if opts.date_from_filename {
+                    date_from_filename(f)
+                } else {
+                    None
+                };
+                let up_opts = UploadOpts {
+                    force: opts.force,
+                    timestamp_override: ts_override,
+                };
+                match uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts) {
+                    Ok(outcome) if outcome.existing => {
+                        skipped += 1;
+                        succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                        results.push(serde_json::json!({
+                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                            "success": false, "skipped": true, "mediaKey": outcome.media_key,
+                        }));
+                    }
+                    Ok(outcome) => {
+                        succeeded += 1;
+                        succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                        results.push(serde_json::json!({
+                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                            "success": true, "mediaKey": outcome.media_key,
+                        }));
+                        if opts.delete {
+                            let _ = std::fs::remove_file(f);
+                        }
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        results.push(serde_json::json!({
+                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                            "success": false, "error": e,
+                        }));
+                    }
                 }
             }
-            Err(e) => {
-                failed += 1;
-                results.push(serde_json::json!({
-                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                    "success": false, "error": e,
-                }));
+            livephoto::Work::Pair { photo, video } => {
+                let pair_opts = livephoto::PairOpts {
+                    update_existing: opts.update_existing,
+                    delete: opts.delete,
+                    saver: opts.saver,
+                    quota: opts.quota,
+                    timestamp_override: if opts.date_from_filename {
+                        date_from_filename(photo)
+                    } else {
+                        None
+                    },
+                };
+                match livephoto::upload_pair(&cred, &mut cache, photo, video, &pair_opts) {
+                    Ok(livephoto::PairOutcome::Created(key)) => {
+                        succeeded += 1;
+                        succeeded_keys.push((photo.clone(), key.clone()));
+                        results.push(serde_json::json!({
+                            "path": photo.to_string_lossy(),
+                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                            "success": true, "mediaKey": key,
+                        }));
+                    }
+                    Ok(livephoto::PairOutcome::SkippedExisting(key)) => {
+                        skipped += 1;
+                        succeeded_keys.push((photo.clone(), key.clone()));
+                        results.push(serde_json::json!({
+                            "path": photo.to_string_lossy(),
+                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                            "success": false, "skipped": true, "mediaKey": key,
+                        }));
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        results.push(serde_json::json!({
+                            "path": photo.to_string_lossy(),
+                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                            "success": false, "error": e,
+                        }));
+                    }
+                }
             }
         }
     }
@@ -647,6 +729,19 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         "total": files.len(), "succeeded": succeeded, "failed": failed, "skipped": skipped,
         "results": results,
     });
+    let kept_warnings: Vec<serde_json::Value> = warnings
+        .iter()
+        .filter(|w| !matches!(w.code.as_str(), "incomplete-live-photo-skipped" | "ambiguous-filename-stem"))
+        .map(|w| {
+            serde_json::json!({
+                "code": w.code, "message": w.message,
+                "paths": w.paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    if !kept_warnings.is_empty() {
+        summary["warnings"] = serde_json::json!(kept_warnings);
+    }
     if let Some(note) = album_note {
         summary["album"] = note;
     }
