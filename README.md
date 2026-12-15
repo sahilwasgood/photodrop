@@ -77,6 +77,10 @@ and return the existing mediaKey (`--force` uploads anyway).
 
 ## Limitations (honest)
 
+- **Account safety:** this tool emulates a Pixel device on Google's private
+  mobile endpoint. Users have reported warnings and forced sign-outs — use a
+  secondary account, never your main one, and don't upload everything at once.
+
 - Apple Live Photos pairing is supported (`--pair-live-photos`, metadata
   and filename modes, update-existing reconcile); it has unit tests with
   synthetic fixtures but no live-device verification yet.
