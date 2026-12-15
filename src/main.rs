@@ -1,0 +1,754 @@
+// photodrop — drop photos and videos into Google Photos from the terminal.
+// Native Rust implementation of the gotohp upload protocol (auth exchange,
+// dedup hash-check, Scotty PUT, protobuf commit); no external helper binary.
+
+mod uploader;
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use uploader::{Credential, UploadOpts};
+
+const PHOTO_EXTS: &[&str] = &[
+    "avif", "bmp", "gif", "heic", "heif", "ico", "jpg", "jpeg", "png", "tif", "tiff",
+    "webp", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "pef", "sr2", "dng",
+];
+const VIDEO_EXTS: &[&str] = &[
+    "3gp", "3g2", "asf", "avi", "divx", "m2t", "m2ts", "m4v", "mkv", "mmv", "mod", "mov",
+    "mp4", "mpg", "mpeg", "mts", "tod", "wmv", "ts", "webm",
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|s| s.as_str()) {
+        None | Some("help") | Some("--help") | Some("-h") => {
+            print_help();
+            ExitCode::SUCCESS
+        }
+        Some("version") | Some("--version") | Some("-v") => {
+            println!("photodrop 0.1.0");
+            ExitCode::SUCCESS
+        }
+        Some("creds") => creds_cmd(&args[1..]),
+        Some("upload") => upload_cmd(&args[1..]),
+        Some("verify") => verify_cmd(),
+        Some("duplicates") => duplicates_cmd(&args[1..]),
+        Some(other) => {
+            eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "photodrop — drop photos and videos into Google Photos\n\
+         \n\
+         Usage:\n\
+         \x20 photodrop upload [options] <file|dir>...\n\
+         \x20 photodrop creds add <oauth_token|-> | list | set <email> | remove <email>\n\
+         \x20 photodrop verify\n\
+         \x20 photodrop duplicates <file|dir>...\n\
+         \x20 photodrop version\n\
+         \n\
+         Upload options:\n\
+         \x20 --account <email>   upload with this account (default: selected)\n\
+         \x20 --saver            storage-saver quality (smaller, uses quota)\n\
+         \x20 --use-quota        original quality, counts against storage\n\
+         \x20 --force            upload even if the file is already in the library\n\
+         \x20 --delete           delete local file after a successful upload\n\
+         \x20 --recursive        include subdirectories\n\
+         \x20 --exclude <text>   skip directories whose name contains text\n\
+         \x20 --album <name|AUTO|key>  add uploads to an album (creates if needed)\n\
+         \x20 --date-from-filename     media date from filename (e.g. IMG_20240709_182027.jpg)\n\
+         \x20 --disable-filter   upload any file type\n\
+         \x20 --dry-run         hash files and print what would happen (no upload)\n\
+         \n\
+         Sign-in: open Sync robot in gphotos / GoogleUnlimited, or paste an\n\
+         EmbeddedSetup oauth_token with: photodrop creds add -"
+    );
+}
+
+// ---------- creds ----------
+
+fn creds_cmd(args: &[String]) -> ExitCode {
+    match args.first().map(|s| s.as_str()) {
+        Some("add") => {
+            let value = match args.get(1) {
+                Some(v) if v == "-" => {
+                    let mut buf = String::new();
+                    let _ = std::io::stdin().read_to_string(&mut buf);
+                    buf.lines().next().unwrap_or("").to_string()
+                }
+                Some(v) => v.clone(),
+                None => {
+                    eprintln!("usage: photodrop creds add <oauth_token|->");
+                    return ExitCode::from(2);
+                }
+            };
+            // Raw credential string (Email+Token present): store verbatim
+            // like gotohp, no exchange. Required fields are validated.
+            let pairs = uploader::parse_form_pairs(&value);
+            let get = |k: &str| pairs.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.clone());
+            let raw_ok = matches!(get("Email"), Some(ref e) if !e.is_empty())
+                && matches!(get("Token"), Some(ref t) if !t.is_empty());
+            if raw_ok {
+                let required = ["androidId", "app", "client_sig", "Email", "Token", "lang", "service"];
+                let missing: Vec<&str> = required.iter().filter(|k| get(k).map(|v| v.is_empty()).unwrap_or(true)).cloned().collect();
+                if !missing.is_empty() {
+                    eprintln!("auth string missing required fields: {missing:?}");
+                    return ExitCode::FAILURE;
+                }
+                let email = get("Email").unwrap();
+                let (mut creds, _) = uploader::load_store();
+                if creds.iter().any(|c| c.email == email) {
+                    eprintln!("auth string with email {email} already exists");
+                    return ExitCode::FAILURE;
+                }
+                creds.push(uploader::parse_credential(&value));
+                if uploader::save_store_at(&uploader::store_path(), &creds, &email) {
+                    println!("added {email}");
+                    return ExitCode::SUCCESS;
+                }
+                return ExitCode::FAILURE;
+            }
+            match uploader::exchange_oauth_token(&value).and_then(|cred| {
+                uploader::refresh_bearer(&cred).map(|_| cred)
+            }) {
+                Ok(cred) => {
+                    let email = cred.email.clone();
+                    if uploader::upsert_store_at(&uploader::store_path(), cred) {
+                        println!("added {email}");
+                        ExitCode::SUCCESS
+                    } else {
+                        eprintln!("could not save credential");
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("list") => {
+            let (creds, selected) = uploader::load_store();
+            if creds.is_empty() {
+                println!("Credentials:");
+                println!("No credentials found");
+            } else {
+                println!("Credentials:");
+                for c in &creds {
+                    let mark = match &selected {
+                        Some(sel) if *sel == c.email => "*",
+                        _ => " ",
+                    };
+                    println!("  {mark} {}", c.email);
+                }
+                if selected.as_deref().map(|x| !x.is_empty()).unwrap_or(false) {
+                    println!("\n* = active");
+                }
+            }
+            println!("\nUse 'photodrop creds set <email>' to change active account (supports partial matching)");
+            ExitCode::SUCCESS
+        }
+        Some("set") => {
+            let Some(want) = args.get(1) else {
+                eprintln!("usage: photodrop creds set <email>");
+                return ExitCode::from(2);
+            };
+            let (creds, _) = uploader::load_store();
+            let exact = creds.iter().find(|c| c.email == *want);
+            let chosen = exact.or_else(|| {
+                let hits: Vec<&Credential> = creds
+                    .iter()
+                    .filter(|c| c.email.to_lowercase().contains(&want.to_lowercase()))
+                    .collect();
+                match hits.len() {
+                    1 => Some(hits[0]),
+                    0 => None,
+                    _ => {
+                        eprintln!("multiple credentials match '{want}':");
+                        for h in &hits {
+                            eprintln!("  - {}", h.email);
+                        }
+                        eprintln!("Please be more specific");
+                        None
+                    }
+                }
+            });
+            match chosen {
+                Some(c) => {
+                    let email = c.email.clone();
+                    if uploader::save_store_at(&uploader::store_path(), &creds, &email) {
+                        println!("selected {email}");
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                None => ExitCode::FAILURE,
+            }
+        }
+        Some("remove") => {
+            let Some(want) = args.get(1) else {
+                eprintln!("usage: photodrop creds remove <email>");
+                return ExitCode::from(2);
+            };
+            let (mut creds, selected) = uploader::load_store();
+            let before = creds.len();
+            creds.retain(|c| c.email != *want);
+            if creds.len() == before {
+                eprintln!("no credentials found for email {want}");
+                return ExitCode::FAILURE;
+            }
+            let keep = match &selected {
+                Some(sel) if *sel == *want => String::new(),
+                Some(sel) => sel.clone(),
+                None => String::new(),
+            };
+            if uploader::save_store_at(&uploader::store_path(), &creds, &keep) {
+                println!("removed {want}");
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        _ => {
+            eprintln!("usage: photodrop creds add|list|set|remove ...");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn verify_cmd() -> ExitCode {
+    let (creds, selected) = uploader::load_store();
+    let Some(cred) = uploader::find_credential(&creds, "", &selected) else {
+        eprintln!("no upload login yet — run: photodrop creds add <oauth_token>");
+        return ExitCode::FAILURE;
+    };
+    match uploader::refresh_bearer(cred) {
+        Ok(_) => {
+            println!("ok {}", cred.email);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// ---------- upload ----------
+
+struct UploadArgs {
+    paths: Vec<PathBuf>,
+    account: String,
+    saver: bool,
+    quota: bool,
+    force: bool,
+    delete: bool,
+    recursive: bool,
+    exclude: String,
+    album: String,
+    date_from_filename: bool,
+    disable_filter: bool,
+    dry_run: bool,
+}
+
+fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
+    let mut out = UploadArgs {
+        paths: vec![],
+        account: String::new(),
+        saver: false,
+        quota: false,
+        force: false,
+        delete: false,
+        recursive: false,
+        exclude: String::new(),
+        album: String::new(),
+        date_from_filename: false,
+        disable_filter: false,
+        dry_run: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let next = |i: &mut usize| -> Result<String, String> {
+            *i += 1;
+            args.get(*i).cloned().ok_or_else(|| format!("{a} needs a value"))
+        };
+        match a.as_str() {
+            "--saver" => out.saver = true,
+            "--use-quota" => out.quota = true,
+            "--force" | "-f" => out.force = true,
+            "--delete" | "-d" => out.delete = true,
+            "--recursive" | "-r" => out.recursive = true,
+            "--date-from-filename" => out.date_from_filename = true,
+            "--disable-filter" => out.disable_filter = true,
+            "--dry-run" => out.dry_run = true,
+            "--account" => out.account = next(&mut i)?,
+            "--album" => out.album = next(&mut i)?,
+            "--exclude" => out.exclude = next(&mut i)?,
+            other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
+            other => out.paths.push(PathBuf::from(other)),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn supported(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_lowercase();
+    PHOTO_EXTS.contains(&ext.as_str()) || VIDEO_EXTS.contains(&ext.as_str())
+}
+
+fn expand_inputs(paths: &[PathBuf], recursive: bool, exclude: &str, filter: bool) -> Vec<PathBuf> {
+    fn walk(dir: &Path, recursive: bool, exclude: &str, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut items: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        items.sort();
+        for p in items {
+            if p.is_dir() {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !exclude.is_empty() && name == exclude {
+                    continue;
+                }
+                if recursive {
+                    walk(&p, recursive, exclude, out);
+                }
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            walk(p, recursive, exclude, &mut out);
+        } else {
+            out.push(p.clone());
+        }
+    }
+    if filter {
+        out.retain(|p| supported(p));
+    }
+    // dedup by canonical path
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|p| {
+        let key = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        seen.insert(key)
+    });
+    out
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let mp = ((m + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn valid_date_time(y: i64, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> bool {
+    if !(1970..=2100).contains(&y) || !(1..=12).contains(&mo) || d == 0 || d > 31 || h > 23 || mi > 59 || s > 60 {
+        return false;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let dim = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(mo - 1) as usize];
+    d <= dim
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as i64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn current_local_year() -> i64 {
+    if let Ok(out) = std::process::Command::new("date").arg("+%Y").output() {
+        if let Ok(y) = String::from_utf8_lossy(&out.stdout).trim().parse::<i64>() {
+            return y;
+        }
+    }
+    civil_from_days(now_seconds() / 86400).0
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// Wall-clock -> epoch in the process-local timezone via the system `date`
+// (libc-correct incl. DST); falls back to UTC arithmetic when unavailable.
+fn wall_to_epoch(y: i64, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> i64 {
+    let spec = format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}");
+    if let Ok(out) = std::process::Command::new("date")
+        .args(["-d", &spec, "+%s"])
+        .output()
+    {
+        if out.status.success() {
+            if let Ok(v) = String::from_utf8_lossy(&out.stdout).trim().parse::<i64>() {
+                return v;
+            }
+        }
+    }
+    epoch(y, mo, d, h, mi, s)
+}
+
+// Port of gotohp filename_parser.go: patterns P1..P4 in priority order,
+// first match per pattern only, validation failures fall to the next pattern.
+fn date_from_filename(path: &Path) -> Option<i64> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let b = name.as_bytes();
+    let now_year = current_local_year();
+    let in_range = |y: i64| y >= 1990 && y <= now_year + 1;
+    let digit = |i: usize| b.get(i).map(|c| c.is_ascii_digit()).unwrap_or(false);
+    let num = |a: usize, len: usize| -> Option<i64> {
+        std::str::from_utf8(b.get(a..a + len)?).ok()?.parse().ok()
+    };
+    let all_digits = |a: usize, len: usize| (a + len <= b.len()) && (a..a + len).all(|i| digit(i));
+    let check = |y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64| -> Option<i64> {
+        if in_range(y) && valid_date_time(y, mo as u32, d as u32, h as u32, mi as u32, s as u32) {
+            Some(wall_to_epoch(y, mo as u32, d as u32, h as u32, mi as u32, s as u32))
+        } else {
+            None
+        }
+    };
+
+    // P1: YYYYMMDD[_-]HHMMSS
+    for i in 0..b.len() {
+        if all_digits(i, 8) && matches!(b.get(i + 8), Some(b'_') | Some(b'-')) && all_digits(i + 9, 6) {
+            if let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(s)) = (
+                num(i, 4), num(i + 4, 2), num(i + 6, 2),
+                num(i + 9, 2), num(i + 11, 2), num(i + 13, 2),
+            ) {
+                if let Some(v) = check(y, mo, d, h, mi, s) {
+                    return Some(v);
+                }
+            }
+            break; // first match only; invalid -> next pattern
+        }
+    }
+
+    // P2: YYYY-MM-DD[sep HHMMSS], date-only -> noon local (gotohp default)
+    for i in 0..b.len() {
+        if !(all_digits(i, 4) && b.get(i + 4) == Some(&b'-')) {
+            continue;
+        }
+        let mlen = if all_digits(i + 5, 2) { 2 } else if digit(i + 5) { 1 } else { 0 };
+        if mlen == 0 || b.get(i + 5 + mlen) != Some(&b'-') {
+            continue;
+        }
+        let dstart = i + 5 + mlen + 1;
+        let dlen = if all_digits(dstart, 2) { 2 } else if digit(dstart) { 1 } else { 0 };
+        if dlen == 0 {
+            continue;
+        }
+        let (y, mo, d) = (num(i, 4)?, num(i + 5, mlen)?, num(dstart, dlen)?);
+        let after = dstart + dlen;
+        let (h, mi, s) = if matches!(b.get(after), Some(b' ') | Some(b'_') | Some(b'-'))
+            && all_digits(after + 1, 6)
+        {
+            (
+                num(after + 1, 2).unwrap_or(12),
+                num(after + 3, 2).unwrap_or(0),
+                num(after + 5, 2).unwrap_or(0),
+            )
+        } else {
+            (12, 0, 0)
+        };
+        if let Some(v) = check(y, mo, d, h, mi, s) {
+            return Some(v);
+        }
+        break; // first match only
+    }
+
+    // digit runs for P3/P4
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if digit(i) {
+            let start = i;
+            while digit(i) {
+                i += 1;
+            }
+            runs.push((start, i - start));
+        } else {
+            i += 1;
+        }
+    }
+
+    // P3: exactly 14 contiguous digits at a run boundary
+    for &(start, len) in &runs {
+        if len == 14 {
+            if let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(s)) = (
+                num(start, 4), num(start + 4, 2), num(start + 6, 2),
+                num(start + 8, 2), num(start + 10, 2), num(start + 12, 2),
+            ) {
+                if let Some(v) = check(y, mo, d, h, mi, s) {
+                    return Some(v);
+                }
+            }
+            break;
+        }
+    }
+
+    // P4: exactly 13 digits starting with 1 = epoch milliseconds
+    for &(start, len) in &runs {
+        if len == 13 && b[start] == b'1' {
+            if let Some(ms) = num(start, 13) {
+                let secs = ms / 1000;
+                let year = civil_from_days(secs.div_euclid(86400)).0;
+                if in_range(year) {
+                    return Some(secs);
+                }
+            }
+            break;
+        }
+    }
+    None
+}
+
+fn epoch(y: i64, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> i64 {
+    days_from_civil(y, mo, d) * 86400 + (h as i64) * 3600 + (mi as i64) * 60 + s as i64
+}
+
+fn upload_cmd(args: &[String]) -> ExitCode {
+    let opts = match parse_upload_args(args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("photodrop upload: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if opts.paths.is_empty() {
+        eprintln!("usage: photodrop upload [options] <file|dir>...");
+        return ExitCode::from(2);
+    }
+    for p in &opts.paths {
+        if let Err(e) = std::fs::metadata(p) {
+            eprintln!("invalid upload path {:?}: {e}", p.to_string_lossy());
+            return ExitCode::FAILURE;
+        }
+    }
+    let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
+    let (quality, model) = if opts.quota {
+        (3i64, "Pixel 8")
+    } else if opts.saver {
+        (1i64, "Pixel 2")
+    } else {
+        (3i64, "Pixel XL")
+    };
+
+    if opts.dry_run {
+        for f in &files {
+            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+            let sha = uploader::sha1_file(f)
+                .map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>())
+                .unwrap_or_default();
+            println!(
+                "{}",
+                serde_json::json!({"path": f.to_string_lossy(), "size": size, "sha1": sha, "dryRun": true})
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let (creds, selected) = uploader::load_store();
+    let Some(cred) = uploader::find_credential(&creds, &opts.account, &selected).cloned() else {
+        let want = if opts.account.is_empty() {
+            "your selected account".to_string()
+        } else {
+            opts.account.clone()
+        };
+        let summary = serde_json::json!({
+            "total": files.len(), "succeeded": 0, "failed": files.len(), "skipped": 0,
+            "results": files.iter().map(|f| serde_json::json!({
+                "path": f.to_string_lossy(), "success": false,
+                "error": format!("No upload login for {want} yet — run: photodrop creds add <oauth_token>"),
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+        return ExitCode::FAILURE;
+    };
+
+    let mut cache: Option<(String, i64)> = None;
+    let mut results = Vec::new();
+    let mut succeeded_keys: Vec<(PathBuf, String)> = Vec::new();
+    let (mut succeeded, mut failed, mut skipped) = (0usize, 0usize, 0usize);
+    for f in &files {
+        let ts_override = if opts.date_from_filename {
+            date_from_filename(f)
+        } else {
+            None
+        };
+        let up_opts = UploadOpts {
+            force: opts.force,
+            timestamp_override: ts_override,
+        };
+        match uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts) {
+            Ok(outcome) if outcome.existing => {
+                skipped += 1;
+                succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                results.push(serde_json::json!({
+                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                    "success": false, "skipped": true, "mediaKey": outcome.media_key,
+                }));
+            }
+            Ok(outcome) => {
+                succeeded += 1;
+                succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                results.push(serde_json::json!({
+                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                    "success": true, "mediaKey": outcome.media_key,
+                }));
+                if opts.delete {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                results.push(serde_json::json!({
+                    "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                    "success": false, "error": e,
+                }));
+            }
+        }
+    }
+
+    let mut album_note: Option<serde_json::Value> = None;
+    let mut album_failed = false;
+    if !opts.album.is_empty() && !succeeded_keys.is_empty() {
+        match apply_album(&cred, &mut cache, model, &opts.album, &succeeded_keys) {
+            Ok(note) => album_note = Some(note),
+            Err(e) => {
+                album_failed = true;
+                album_note = Some(serde_json::json!({"error": e}));
+            }
+        }
+    }
+
+    let mut summary = serde_json::json!({
+        "total": files.len(), "succeeded": succeeded, "failed": failed, "skipped": skipped,
+        "results": results,
+    });
+    if let Some(note) = album_note {
+        summary["album"] = note;
+    }
+    println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+    if failed > 0 || album_failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn apply_album(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    _model: &str,
+    album_arg: &str,
+    uploaded: &[(PathBuf, String)],
+) -> Result<serde_json::Value, String> {
+    // Album RPCs always use a fresh Pixel XL device profile (upstream quirk).
+    let model = "Pixel XL";
+    if album_arg == "AUTO" {
+        // group by full parent path; album name is its basename
+        let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for (path, key) in uploaded {
+            let parent = path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            groups.entry(parent).or_default().push(key.clone());
+        }
+        let mut albums = Vec::new();
+        for (dir, keys) in &groups {
+            let base = Path::new(dir)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = if base.is_empty() || base == "." { "Uploads".to_string() } else { base };
+            let album_key = create_album_chunked(cred, cache, &name, keys, model)?;
+            albums.push(serde_json::json!({"name": name, "key": album_key}));
+        }
+        return Ok(serde_json::json!({"auto": true, "albums": albums}));
+    }
+    let keys: Vec<String> = uploaded.iter().map(|(_, k)| k.clone()).collect();
+    if uploader::is_album_key(album_arg) {
+        for chunk in keys.chunks(500) {
+            uploader::add_to_album(cred, cache, album_arg, chunk, model)?;
+        }
+        return Ok(serde_json::json!({"key": album_arg, "added": keys.len()}));
+    }
+    let mut created = Vec::new();
+    for (i, chunk) in keys.chunks(20000).enumerate() {
+        let name = if keys.len() > 20000 {
+            format!("{album_arg} ({})", i + 1)
+        } else {
+            album_arg.to_string()
+        };
+        let album_key = create_album_chunked(cred, cache, &name, chunk, model)?;
+        created.push(serde_json::json!({"name": name, "key": album_key, "added": chunk.len()}));
+    }
+    Ok(serde_json::json!({"albums": created}))
+}
+
+fn create_album_chunked(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    name: &str,
+    keys: &[String],
+    model: &str,
+) -> Result<String, String> {
+    let (first, rest) = keys.split_at(keys.len().min(500));
+    let album_key = uploader::create_album(cred, cache, name, first, model)?;
+    for chunk in rest.chunks(500) {
+        uploader::add_to_album(cred, cache, &album_key, chunk, model)?;
+    }
+    Ok(album_key)
+}
+
+fn duplicates_cmd(args: &[String]) -> ExitCode {
+    let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
+    if paths.is_empty() {
+        eprintln!("usage: photodrop duplicates <file|dir>...");
+        return ExitCode::from(2);
+    }
+    let files = expand_inputs(&paths, true, "", true);
+    let (creds, selected) = uploader::load_store();
+    let Some(cred) = uploader::find_credential(&creds, "", &selected).cloned() else {
+        eprintln!("no upload login yet — run: photodrop creds add <oauth_token>");
+        return ExitCode::FAILURE;
+    };
+    let mut cache: Option<(String, i64)> = None;
+    for f in &files {
+        let Ok(sha) = uploader::sha1_file(f) else { continue };
+        let key = check_duplicate(&cred, &mut cache, &sha);
+        println!("{}\t{}", f.to_string_lossy(), if key.is_empty() { "-" } else { &key });
+    }
+    ExitCode::SUCCESS
+}
+
+fn check_duplicate(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    sha1: &[u8; 20],
+) -> String {
+    crate::uploader::hash_check_key(cred, cache, sha1).unwrap_or_default()
+}

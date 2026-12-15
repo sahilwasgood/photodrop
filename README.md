@@ -1,0 +1,92 @@
+# photodrop
+
+Drop photos and videos into Google Photos from the terminal.
+
+`photodrop` is a small native Rust uploader. It speaks Google Photos' mobile
+upload protocol directly (the same endpoint the Android app uses), so uploads
+can use the free endpoint that does not count against storage quota — no
+helper binary, no emulator, no browser automation.
+
+It is the standalone engine extracted from the
+[gphotos](https://github.com/sahilwasgood/gphotos) desktop app's native
+uploader work. The name says what it does: drop a photo, it lands in Photos.
+
+## Install
+
+Requires Rust (stable) and `curl`.
+
+```bash
+git clone https://github.com/sahilwasgood/photodrop.git
+cd photodrop
+cargo build --release
+cp target/release/photodrop ~/.local/bin/
+```
+
+## Sign in (once per Google account)
+
+Uploads need their own Google credential, separate from any browser session.
+Google enforces this: its device sign-in page asks for the password once and
+ignores existing web logins.
+
+1. Open <https://accounts.google.com/embedded/setup/v2/android> and sign in
+   (the page spins forever after "I agree" — that is normal, the cookie is
+   already issued).
+2. In DevTools (F12 → Application/Storage → Cookies → accounts.google.com),
+   copy the `oauth_token` value.
+3. Add it (input via stdin keeps it out of shell history):
+
+```bash
+photodrop creds add -
+# paste the token, Enter
+photodrop creds list
+photodrop verify
+```
+
+Credentials live in `~/.config/photodrop/creds.json` (mode 0600). An existing
+gotohp `gotohp.config` is migrated copy-only on first use; it is never modified.
+
+## Upload
+
+```bash
+photodrop upload holiday.jpg clips/
+photodrop upload --saver small.jpg          # storage saver (uses quota)
+photodrop upload --use-quota original.mov   # original quality (uses quota)
+photodrop upload --account you@gmail.com a.jpg
+photodrop upload --album "Goa 2026" a.jpg b.jpg
+photodrop upload --album AUTO photos/       # one album per folder
+photodrop upload --recursive --exclude @eaDir backups/
+photodrop upload --date-from-filename IMG_20240709_182027.jpg
+photodrop upload --dry-run a.jpg            # hash only, uploads nothing
+photodrop duplicates a.jpg                  # existing mediaKey or -
+```
+
+Output is one JSON summary on stdout (same shape gotohp prints); exit code is
+non-zero if any file failed. Duplicate files are detected by SHA-1 hash check
+and return the existing mediaKey (`--force` uploads anyway).
+
+## Features
+
+- Native auth exchange + bearer refresh; credentials stored as opaque
+  gotohp-format form strings (interoperable with gotohp's own config).
+- Hash-check dedup, upload session, whole-file PUT, protobuf commit.
+- Free / storage-saver / quota modes (Pixel device profiles as upstream).
+- Albums: create, add to existing key, AUTO per-folder, 500-item batches.
+- Multiple accounts: `creds add/list/set/remove`, `--account`, selected fallback.
+- Streaming SHA-1 and disk-streamed uploads — large videos don't load into RAM.
+- `verify` (credential + bearer check) and `duplicates` commands.
+
+## Limitations (honest)
+
+- Apple Live Photos pairing is not ported yet; paired files upload as
+  individual photo/video files.
+- Credentials carrying token-binding (`token_binding_alias`, from ADB imports)
+  are unsupported; fresh credentials from `creds add` don't have one.
+- Sequential uploads only (one file at a time); correctness over concurrency.
+- The protocol is Google's private mobile API. Constants (endpoint IDs,
+  device profiles, cert fingerprints) can drift; they are pinned to upstream
+  gotohp and noted in `src/uploader.rs` for re-sync.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE). Protocol constants and wire formats follow the
+open-source gotohp client (MIT).
