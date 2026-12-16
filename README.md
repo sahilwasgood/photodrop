@@ -28,18 +28,30 @@ Uploads need their own Google credential, separate from any browser session.
 Google enforces this: its device sign-in page asks for the password once and
 ignores existing web logins.
 
-1. Open <https://accounts.google.com/embedded/setup/v2/android> and sign in
-   (the page spins forever after "I agree" — that is normal, the cookie is
-   already issued).
+1. Open <https://accounts.google.com/embedded/setup/v2/android> and sign in.
+   No password typing if Google offers it: after the email step choose
+   **Try another way** for the phone prompt or passkey QR code, approve on
+   your phone, then click **I agree** back on the desktop page. The page
+   spins forever after that — normal, the cookie is already issued. (If
+   this browser profile is already signed in, it may go straight to consent.)
 2. In DevTools (F12 → Application/Storage → Cookies → accounts.google.com),
    copy the `oauth_token` value.
-3. Add it (input via stdin keeps it out of shell history):
+3. Hand it to photodrop. On Linux, `--from-browser` reads the token from
+   your local browsers automatically (needs Python 3 with `pycryptodome` and
+   `secretstorage`); otherwise paste via stdin (keeps it out of shell history):
 
 ```bash
-photodrop creds add -
-# paste the token, Enter
+photodrop creds add --from-browser
+# or: photodrop creds add -   (then paste the token, Enter)
 photodrop creds list
 photodrop verify
+```
+
+Phone alternative: with Google Photos (ReVanced/GmsCore) signed in on your
+Android phone and USB debugging on, capture the credential from logcat:
+
+```bash
+photodrop creds import-adb
 ```
 
 Credentials live in `~/.config/photodrop/creds.json` (mode 0600). An existing

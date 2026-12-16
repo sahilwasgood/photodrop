@@ -83,9 +83,16 @@ fn creds_cmd(args: &[String]) -> ExitCode {
                     let _ = std::io::stdin().read_to_string(&mut buf);
                     buf.lines().next().unwrap_or("").to_string()
                 }
+                Some(v) if v == "--from-browser" => match capture_token_from_browser() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                },
                 Some(v) => v.clone(),
                 None => {
-                    eprintln!("usage: photodrop creds add <oauth_token|->");
+                    eprintln!("usage: photodrop creds add <oauth_token|-|--from-browser>");
                     return ExitCode::from(2);
                 }
             };
@@ -96,24 +103,16 @@ fn creds_cmd(args: &[String]) -> ExitCode {
             let raw_ok = matches!(get("Email"), Some(ref e) if !e.is_empty())
                 && matches!(get("Token"), Some(ref t) if !t.is_empty());
             if raw_ok {
-                let required = ["androidId", "app", "client_sig", "Email", "Token", "lang", "service"];
-                let missing: Vec<&str> = required.iter().filter(|k| get(k).map(|v| v.is_empty()).unwrap_or(true)).cloned().collect();
-                if !missing.is_empty() {
-                    eprintln!("auth string missing required fields: {missing:?}");
-                    return ExitCode::FAILURE;
-                }
-                let email = get("Email").unwrap();
-                let (mut creds, _) = uploader::load_store();
-                if creds.iter().any(|c| c.email == email) {
-                    eprintln!("auth string with email {email} already exists");
-                    return ExitCode::FAILURE;
-                }
-                creds.push(uploader::parse_credential(&value));
-                if uploader::save_store_at(&uploader::store_path(), &creds, &email) {
-                    println!("added {email}");
-                    return ExitCode::SUCCESS;
-                }
-                return ExitCode::FAILURE;
+                return match add_raw_credential(&value) {
+                    Ok(email) => {
+                        println!("added {email}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::FAILURE
+                    }
+                };
             }
             match uploader::exchange_oauth_token(&value).and_then(|cred| {
                 uploader::refresh_bearer(&cred).map(|_| cred)
@@ -217,8 +216,55 @@ fn creds_cmd(args: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        Some("import-adb") => {
+            // Pre-check for a connected device: `logcat -d` with no device
+            // can block on the adb server instead of failing fast.
+            let devices = std::process::Command::new("adb").arg("devices").output();
+            let has_device = devices
+                .map(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .skip(1)
+                        .any(|l| l.trim_end().ends_with("\tdevice"))
+                })
+                .unwrap_or(false);
+            if !has_device {
+                eprintln!(
+                    "no Android device connected — enable USB debugging, connect the phone,                      sign in to Google Photos (ReVanced/GmsCore), then retry"
+                );
+                return ExitCode::FAILURE;
+            }
+            let out = std::process::Command::new("adb").args(["logcat", "-d"]).output();
+            match out {
+                Err(e) => {
+                    eprintln!("cannot run adb ({e}) — install Android platform-tools and enable USB debugging");
+                    ExitCode::FAILURE
+                }
+                Ok(o) => {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    match parse_adb_credential(&text) {
+                        Some(raw) => match add_raw_credential(&raw) {
+                            Ok(email) => {
+                                println!("added {email} (from ADB logcat)");
+                                ExitCode::SUCCESS
+                            }
+                            Err(e) => {
+                                eprintln!("{e}");
+                                ExitCode::FAILURE
+                            }
+                        },
+                        None => {
+                            eprintln!(
+                                "no credential found in logcat — sign in to Google Photos                                  (ReVanced/GmsCore) on the phone, then retry"
+                            );
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: photodrop creds add|list|set|remove ...");
+            eprintln!("usage: photodrop creds add|list|set|remove|import-adb ...");
             ExitCode::from(2)
         }
     }
@@ -846,4 +892,97 @@ fn check_duplicate(
     sha1: &[u8; 20],
 ) -> String {
     crate::uploader::hash_check_key(cred, cache, sha1).unwrap_or_default()
+}
+
+
+fn add_raw_credential(value: &str) -> Result<String, String> {
+    let pairs = uploader::parse_form_pairs(value);
+    let get = |k: &str| {
+        pairs
+            .iter()
+            .find(|(pk, _)| pk == k)
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.is_empty())
+    };
+    let required = ["androidId", "app", "client_sig", "Email", "Token", "lang", "service"];
+    let missing: Vec<&str> = required
+        .iter()
+        .filter(|k| get(k).is_none())
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("auth string missing required fields: {missing:?}"));
+    }
+    let email = get("Email").unwrap();
+    let (mut creds, _) = uploader::load_store();
+    if creds.iter().any(|c| c.email == email) {
+        return Err(format!("auth string with email {email} already exists"));
+    }
+    creds.push(uploader::parse_credential(value));
+    if uploader::save_store_at(&uploader::store_path(), &creds, &email) {
+        Ok(email)
+    } else {
+        Err("could not save credential".into())
+    }
+}
+
+fn parse_oauth_token_line(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("oauth_token="))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn capture_token_from_browser() -> Result<String, String> {
+    let script =
+        std::env::temp_dir().join(format!("photodrop-gcookies-{}.py", std::process::id()));
+    std::fs::write(&script, include_str!("../companion/gcookies.py"))
+        .map_err(|e| format!("cannot write cookie helper: {e}"))?;
+    let out = std::process::Command::new("python3").arg(&script).output();
+    let _ = std::fs::remove_file(&script);
+    let out = out.map_err(|e| format!("cannot run python3 cookie helper: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_oauth_token_line(&text).ok_or_else(|| {
+        "no oauth_token found in local browsers — complete the EmbeddedSetup page in          your browser first (see README)"
+            .to_string()
+    })
+}
+
+fn parse_adb_credential(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some(pos) = line.find("androidId=") else { continue };
+        let rest = &line[pos..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '"')
+            .unwrap_or(rest.len());
+        let cand = rest[..end].trim_end_matches(['"', '\'', ']', ')', ',']);
+        if cand.contains("&Email=") && cand.contains("&Token=") {
+            return Some(cand.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_oauth_token_line_finds_value() {
+        assert_eq!(
+            parse_oauth_token_line("noise\noauth_token=abc123\nother=1"),
+            Some("abc123".to_string())
+        );
+        assert_eq!(parse_oauth_token_line("nothing here"), None);
+    }
+
+    #[test]
+    fn parse_adb_credential_extracts_form_string() {
+        let log = "12-15 10:00:00.000 123 456 D GmsCore: auth%2Fphotos.native androidId=abc0123&Email=m%40e.com&Token=TOK&service=x next";
+        assert_eq!(
+            parse_adb_credential(log).as_deref(),
+            Some("androidId=abc0123&Email=m%40e.com&Token=TOK&service=x")
+        );
+        assert_eq!(parse_adb_credential("nothing"), None);
+    }
 }
