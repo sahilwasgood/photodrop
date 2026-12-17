@@ -55,7 +55,7 @@ fn print_help() {
          \x20 photodrop duplicates <file|dir>...\n\
          \x20 photodrop doctor       check curl, credentials and bearer token\n\
          \x20 photodrop watch [options] <dir>...   upload new files as they appear (or --once)\n\
-         \x20 photodrop organize [--copy] [--dry-run] <file|dir>...  sort into YYYY/MM folders\n\
+         \x20 photodrop organize [--copy] [--dry-run] [--dest <dir>] <file|dir>...  sort into YYYY/MM folders\n\
          \x20 photodrop version\n\
          \n\
          Upload options:\n\
@@ -742,31 +742,47 @@ fn local_ym(ts: i64) -> (i64, u32) {
 }
 
 fn organize_dest(path: &Path, year: i64, month: u32) -> PathBuf {
+    organize_dest_in(path, path.parent().unwrap_or(Path::new(".")), year, month)
+}
+
+fn organize_dest_in(path: &Path, base: &Path, year: i64, month: u32) -> PathBuf {
     let name = path.file_name().unwrap_or_default();
-    path.parent()
-        .unwrap_or(Path::new("."))
-        .join(format!("{year:04}"))
+    base.join(format!("{year:04}"))
         .join(format!("{month:02}"))
         .join(name)
 }
 
 fn organize_cmd(args: &[String]) -> ExitCode {
     let (mut copy, mut dry_run, mut recursive) = (false, false, false);
+    let mut dest_root: Option<PathBuf> = None;
     let mut paths: Vec<PathBuf> = Vec::new();
-    for a in args {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
         match a.as_str() {
             "--copy" => copy = true,
             "--dry-run" => dry_run = true,
             "-r" | "--recursive" => recursive = true,
+            "--dest" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => dest_root = Some(PathBuf::from(v)),
+                    None => {
+                        eprintln!("organize: --dest needs a directory");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             other if other.starts_with('-') => {
                 eprintln!("organize: unknown option {other}");
                 return ExitCode::from(2);
             }
             other => paths.push(PathBuf::from(other)),
         }
+        i += 1;
     }
     if paths.is_empty() {
-        eprintln!("usage: photodrop organize [--copy] [--dry-run] [-r] <file|dir>...");
+        eprintln!("usage: photodrop organize [--copy] [--dry-run] [-r] [--dest <dir>] <file|dir>...");
         return ExitCode::from(2);
     }
     let files = expand_inputs(&paths, recursive, "", true);
@@ -780,7 +796,10 @@ fn organize_cmd(args: &[String]) -> ExitCode {
             continue;
         }
         let (y, m) = local_ym(ts);
-        let mut dest = organize_dest(f, y, m);
+        let mut dest = match &dest_root {
+            Some(root) => organize_dest_in(f, root, y, m),
+            None => organize_dest(f, y, m),
+        };
         if *f == dest {
             skipped += 1;
             println!("{}", serde_json::json!({"path": f.to_string_lossy(), "skipped": "already organized", "dest": dest.to_string_lossy()}));
@@ -796,7 +815,11 @@ fn organize_cmd(args: &[String]) -> ExitCode {
                 Some(i) => (stem[..i].to_string(), stem[i..].to_string()),
                 None => (stem.clone(), String::new()),
             };
-            dest = organize_dest(f, y, m).with_file_name(format!("{base} ({n}){ext}"));
+            dest = match &dest_root {
+                Some(root) => organize_dest_in(f, root, y, m),
+                None => organize_dest(f, y, m),
+            }
+            .with_file_name(format!("{base} ({n}){ext}"));
         }
         taken.insert(dest.clone());
         println!("{}", serde_json::json!({
