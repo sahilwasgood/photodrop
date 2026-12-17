@@ -43,7 +43,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive pattern) — done (see round-2 list)
 - [ ] Empty-library state with one-click upload (partially: text state exists)
 - [ ] Dismissible error panel with counts (never modal-blocking) — gotohp #120
-- [ ] Preview-before-upload list with will-upload/already-there/unsupported marks — gotohp #73
+- [x] Preview-before-upload list with will-upload/already-there/unsupported marks — gotohp #73 — done: popup marks (already-uploaded via resume state, too-large pre-flight)
 - [ ] Keyboard: `u` upload picker (done), help card entries for all shortcuts
 
 ## Playback (gphotos)
