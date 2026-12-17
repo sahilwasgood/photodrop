@@ -108,6 +108,7 @@ and return the existing mediaKey (`--force` uploads anyway).
 |---|---|
 | Upload | Free / storage-saver / quota modes, per-account selection, folders with `--recursive` and exact-name `--exclude`. |
 | Dedup | SHA-1 streaming hash + remote hash-check before any bytes move; `duplicates` reports existing mediaKeys. |
+| Resume & retry | Path+size+mtime+SHA-1 state DB skips finished files on reruns; `--errors-file` (+`--errors-append`) writes failed paths for retry; `watch` uploads new files as they appear. |
 | Albums | Create, add by key, AUTO per-folder, 500-item batches, 20k split naming. |
 | Live Photos | Metadata and filename pairing, blueprint commit, update-existing reconcile. |
 | Dates | `--date-from-filename` with gotohp's exact P1–P4 patterns (local timezone, noon default for date-only); Google Takeout sidecar JSON (`photoTakenTime`) wins when present. |
