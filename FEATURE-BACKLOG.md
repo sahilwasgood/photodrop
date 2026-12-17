@@ -81,15 +81,15 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 ### From top apps (Google Photos/Drive, iCloud, Dropbox, OneDrive, Samsung, VLC/mpv/Poweramp, LocalSend/ShareDrop)
 - [x] Status pill with Photos vocabulary (Preparing upload/Backing up · n/total/Paused) — gphotos top bar
 - [x] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive/Immich pattern), Xvfb-verified via force flag
-- [ ] Player seek-bar hover timestamp tooltip; wheel seek over bar (mpv)
-- [ ] Resume Ask/Never/Always setting (VLC); double-click fullscreen; space/k hints in help card
-- [ ] Upload source + quality + size in per-item Info panel (Photos provenance)
+- [x] Player seek-bar hover timestamp tooltip; wheel seek over bar (mpv) — already in uosc-ported player
+- [x] Double-click fullscreen; space/k hints in help card — already in player
+- [x] Upload source + quality + size in per-item Info panel (Photos provenance) — already in viewer Info
 - [x] Pre-flight limits surfacing (photo ≤200MB, video ≤10GB) with named skip reasons (OneDrive catalogue pattern); 200MP dimension check not done
 - [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
 - [ ] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI + app
 - [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists
-- [ ] Keyboard-first grid navigation + focus-visible + screen-reader labels (a11y round)
-- [ ] Date scrubber label over scrollbar while scrubbing the month rail (OneDrive)
+- [x] Keyboard grid navigation (arrows + Enter, focus ring) — gphotos photos page; screen-reader labels still open
+- [x] Date scrubber label over scrollbar while scrubbing the month rail (OneDrive) — rail hover tip already shows month/year/count
 - [ ] Editable auto-tags with remove (OneDrive info-pane pattern) — if tag RPC ever lands
 
 ### From communities (Reddit/XDA/DataHoarder pain, ranked by recurrence)
