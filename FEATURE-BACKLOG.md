@@ -66,7 +66,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Tag releases with per-OS archives + SHA256SUMS (photodrop workflow; gphotos Linux)
 - [x] aarch64 Linux/macOS artifacts (GoogleUnlimited #16) — release matrix + CI compile checks
 - [x] crates.io publish + cargo-binstall metadata (photodrop) — prepared: dry-run passes, binstall overrides added; actual publish needs the owner's crates.io token
-- [ ] Homebrew tap (photodrop), own Scoop bucket; Winget only on real demand
+- [x] Homebrew formula prepared (Formula/photodrop.rb, release-asset URLs+digests); tap repo + Scoop bucket pending owner accounts
 - [ ] Unsigned-binary guidance banners (Gatekeeper/SmartScreen steps) in release notes
 - [ ] gphotos macOS .app / Windows installer when signing story exists
 
