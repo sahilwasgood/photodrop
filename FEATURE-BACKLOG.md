@@ -145,8 +145,8 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 ### Implementable on desktop (ranked)
 - [x] Takeout sidecar timestamps (`<file>.json` / `.supplemental-metadata.json` photoTakenTime) — photodrop upload precedence
 - [x] `photodrop organize` — sort a folder into `YYYY/MM` by sidecar > filename-date > mtime (kazexor FolderOrganizer/UniversalMetadata)
-- [ ] Edit-clone sweeper in dupes view: normalize ` (1)`, `~2`, ` copy` suffixes (kazexor StorageHygiene)
-- [ ] Info-panel color palette (6-color median-cut analog) from the item thumbnail (kazexor QrAndPalette)
+- [x] Edit-clone sweeper in dupes view: normalize ` (1)`, `~2`, ` copy` suffixes (kazexor StorageHygiene) — done
+- [x] Info-panel color palette (6-color median-cut analog) from the item thumbnail (kazexor QrAndPalette) — done
 - [ ] Photos Wrapped stats page from local scan (per-year/month counts, busiest day) (kazexor Wrapped + loki LibraryReports)
 - [ ] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares)
 - [ ] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24)
