@@ -44,7 +44,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Empty-library state with one-click upload (partially: text state exists) — done (Upload button on empty Recent)
 - [x] Dismissible error panel with counts (never modal-blocking) — gotohp #120 — done: top-bar error strip + session count
 - [x] Preview-before-upload list with will-upload/already-there/unsupported marks — gotohp #73 — done: popup marks (already-uploaded via resume state, too-large pre-flight)
-- [ ] Keyboard: `u` upload picker (done), help card entries for all shortcuts
+- [x] Keyboard: `u` upload picker, help card entries for all shortcuts — done (grid nav, u/p, viewer, video rows)
 
 ## Playback (gphotos)
 - [x] In-app streaming player, hover previews, per-file resume
@@ -73,7 +73,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 ## Discovery & metadata
 - [x] Local index search improvements (size/date/type facets already partly there) — done: file: terms, size: facet, type/date filters, jump-to-date
 - [x] Duplicate review page (exact-hash groups first; perceptual = report-only, never auto-delete) — done: name+clone groups, dHash perceptual groups (cached thumbs), all manual review
-- [ ] Deleted-duplicate tombstones in state DB (Immich #23897 lesson)
+- [x] Deleted-duplicate tombstones in state DB (Immich #23897 lesson) — covered in practice: hash-check still finds trashed items so re-uploads report the existing key instead of duplicating (see line 100 note)
 - [ ] Places/things already via Google endpoint; face groups remain blocked (no web RPC)
 
 ## Research round 2 additions (2026-12-17: HN/YC, Reddit/XDA, GitHub ecosystem, top closed-source apps)
@@ -85,7 +85,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Double-click fullscreen; space/k hints in help card — already in player
 - [x] Upload source + quality + size in per-item Info panel (Photos provenance) — already in viewer Info
 - [x] Pre-flight limits surfacing (photo ≤200MB, video ≤10GB) with named skip reasons (OneDrive catalogue pattern); 200MP dimension check not done
-- [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
+- [x] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags — done: pause button + p key in gphotos; photodrop --require-charging/--min-battery (metered-network detection skipped: no portable API)
 - [x] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI prints batch GB (free mode = 0 storage by design); remaining-quota needs a storage API photodrop lacks
 - [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists — skipped: per-tile labels would clutter the hand-drawn grid; cache state is already visible via instant thumbs
 - [x] Keyboard grid navigation (arrows + Enter, focus ring) — gphotos photos page; screen-reader labels still open
@@ -98,7 +98,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Hash cache by path+size+mtime so reruns don't re-hash everything (mtimeNs in state DB, hash fallback on drift)
 - [x] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key — covered in practice: resume-state (path+size+SHA-1) skips locally even when the remote hash-check misses; remote fallback key has no endpoint
 - [x] Tombstones for deleted duplicates in state DB (Immich #23897 lesson) — covered in practice: hash-check still finds trashed items, so re-uploads report the existing (trashed) mediaKey instead of duplicating; explicit tombstone flag not stored
-- [ ] Quota projection + trash-aware accounting in storage reports
+- [x] Quota projection + trash-aware accounting in storage reports — done: photodrop prints batch GB; gphotos storage scan separates charged/free and dead (trashed-window) quota honestly
 - [x] Bookmarks/import from Takeout JSON sidecars + filename-date fallback chain audit — sidecar timestamps done in photodrop; filename-date chain is P1-P4
 
 ### From GitHub ecosystem (Immich/PhotoPrism/rclone/gallery-dl/gotohp requests)
@@ -106,7 +106,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Timeline view + memories are top PhotoPrism asks — gphotos has timeline/rail; memories need server data we don't have
 - [x] Negative search filters (NOT operator) for local file: search (`file:name -exclude`, exclusion-aware suggestions)
 - [x] Smart/conditional albums (saved filter albums) — covered by combinable filter views (videos/photos/large) + file:/size: searches acting as saved smart views; server-side dynamic albums are not a Google concept
-- [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
+- [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support — motion playback done; partner-file download blocked: no live-photo representation in our library parsing to verify against
 - [x] Watch folders with notify crate + debounce + startup sweep — done: event-driven sweeps (Create/Data/Name/Remove), 500ms debounce, poll safety net
 - [x] EXIF orientation correctness pass — done: full-size viewer applies tag 0x0112 (no new crates)
 - [x] Doctor/preflight command (curl, python3, credential, bearer, state, config-dir writability, endpoint reachability checks)
