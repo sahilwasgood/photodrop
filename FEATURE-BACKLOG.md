@@ -118,3 +118,44 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Face-group auto-sharing without preview — imperfect matching leaks
 - [ ] Silent last-writer-wins conflict copies — surface conflicts explicitly instead
 - [ ] Perceptual-hash auto-delete — report-only forever; exact hash is the action tier
+
+## Research round 3 (2026-12-17: Morph / Morphe community Google Photos patches)
+Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
+- `k4z3x0r/kazexor-patches` (53 MB, GPL-3.0): Google Photos = 19 flagship patches / 43 live
+  feature switches / 36 Quick Studios + 50 extension engines (`extensions/photos/.../Photos*Engine.java`),
+  docs in `docs/photos/PATCH_CATALOG.md` + `FEATURE_MATRIX.md`. Upstream survey inside RESEARCH.md
+  audited 7 providers (bearinmindcat, RookieEnough/De-Vanced, rushiforai/doom, loki, Akash, ReVanced).
+- `lokesh-sparrow/loki-patches` (8 Photos patches): Backup doctor (not-backed-up list + why + retry),
+  Clean shares (EXIF/GPS scrub), Storage audit (free vs charged + convert picks), Real-camera DCIM,
+  Removable storage visibility, Unlimited backup (Pixel XL), clone-beside-stock, MicroG-RE sign-in.
+  Extension engines incl. `PhotosDedupBreaker`, `PhotosFreeMove`, `PhotosLibrary` (reports), `PhotosLens`.
+- `Akash-Sriram/morphe-google-photos` (14 patches, NO LICENSE — concepts only, no code copied):
+  USB scanner, CreationDownloader, AI model seeder (MDD CDN), Stories fonts, map helper, timeline filter.
+- `abdul-hubbali/Morphe-Fork`, `RookieEnough/De-Vanced`, `bearinmindcat/morphe-patches`:
+  DCIM backup control, GMS/MicroG-RE support, selected-account persistence, spoof build/features, AI/promo hiding flags.
+- `MorpheApp/morphe-patches` (official): currently carries NO Google Photos patches (community-maintained upstream).
+
+### Already in gphotos/photodrop (kazexor equivalents)
+- Device-profile spoof for free high-quality upload (Pixel XL) — core of both apps.
+- 200 MB/10 GB pre-flight with named reasons (kazexor lifts the client cap; server limits documented honestly).
+- App lock (locked folder), double-back/esc exit, keep-screen-on viewer controls, video loop/speed-ish controls,
+  hover EXIF HUD wave (info panel: file/size/quality/camera/place/owner/source/date), clean-share needs (below),
+  backup health pill, checkpoint/exportable resume state (`--errors-file`, state DB, `--check-only`).
+
+### Implementable on desktop (ranked)
+- [x] Takeout sidecar timestamps (`<file>.json` / `.supplemental-metadata.json` photoTakenTime) — photodrop upload precedence
+- [x] `photodrop organize` — sort a folder into `YYYY/MM` by sidecar > filename-date > mtime (kazexor FolderOrganizer/UniversalMetadata)
+- [ ] Edit-clone sweeper in dupes view: normalize ` (1)`, `~2`, ` copy` suffixes (kazexor StorageHygiene)
+- [ ] Info-panel color palette (6-color median-cut analog) from the item thumbnail (kazexor QrAndPalette)
+- [ ] Photos Wrapped stats page from local scan (per-year/month counts, busiest day) (kazexor Wrapped + loki LibraryReports)
+- [ ] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares)
+- [ ] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24)
+- [ ] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer)
+- [ ] Sidebar section hide toggles in Settings (kazexor BottomNavController analog)
+- [ ] Storage audit: charged-vs-free listing already via Storage page; add "biggest items" once sizes are scanned in bulk
+
+### Android-only / blocked (documented, not ported)
+- MicroG-RE/GMS routing, clone packaging, launcher icons, Play auto-update guard: Android packaging, N/A on desktop.
+- Hybrid Pixel 10 AI split-identity, MDD model seeding, FontsProvider: server-gated Android AI stack, no desktop basis.
+- ELA/DQT forensics, document scanner edge detection, QR/VietQR scan (no camera), ambient OLED burn-in shift: niche/Android.
+- Auto-geo upload interceptor: desktop has no device GPS; IP geolocation would be wrong data — never stamp guessed coords.
