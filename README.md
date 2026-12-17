@@ -91,6 +91,7 @@ photodrop upload --album AUTO photos/       # one album per folder
 photodrop upload -r --exclude @eaDir backups/
 photodrop upload --date-from-filename IMG_20240709_182027.jpg
 photodrop organize ~/Downloads/incoming   # sort into 2024/03/… by date (sidecar > filename > mtime)
+photodrop stitch a.jpg b.jpg c.jpg        # one tall JPEG (ffmpeg vstack)
 photodrop upload --dry-run a.jpg            # hash only, uploads nothing
 photodrop duplicates a.jpg                  # existing mediaKey or -
 photodrop duplicates --json a.jpg b.jpg     # machine-readable existing/new split
