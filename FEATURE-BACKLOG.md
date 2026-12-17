@@ -151,7 +151,7 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 - [x] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares) — done (JPEG segment strip, orientation preserved)
 - [x] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24) — done (yellow-dot marker, nothing auto-trashed)
 - [ ] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer)
-- [ ] Sidebar section hide toggles in Settings (kazexor BottomNavController analog)
+- [x] Sidebar section hide toggles in Settings (kazexor BottomNavController analog) — done
 - [ ] Storage audit: charged-vs-free listing already via Storage page; add "biggest items" once sizes are scanned in bulk
 
 ### Android-only / blocked (documented, not ported)
