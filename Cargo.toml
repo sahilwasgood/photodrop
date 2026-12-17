@@ -1,6 +1,6 @@
 [package]
 name = "photodrop"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Drop photos and videos into Google Photos from the terminal (native Rust, no helper binary)"
 license = "MIT"
