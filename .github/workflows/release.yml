@@ -22,6 +22,12 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: photodrop-macos-arm64.tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: photodrop-linux-aarch64.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: photodrop-macos-x86_64.tar.gz
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

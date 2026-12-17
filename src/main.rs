@@ -1193,6 +1193,23 @@ fn doctor_cmd() -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+// A file still being copied changes size/mtime between two probes a few
+// hundred ms apart; uploading it would store a torn copy. Zero-byte files
+// are never stable uploads either.
+fn file_stable(path: &Path) -> bool {
+    let snap = |p: &Path| {
+        std::fs::metadata(p)
+            .ok()
+            .map(|m| (m.len(), uploader::mtime_ns_of(p)))
+    };
+    let Some(first) = snap(path) else { return false };
+    if first.0 == 0 {
+        return false;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    snap(path) == Some(first)
+}
+
 fn new_files(files: &[PathBuf], entries: &[uploader::StateEntry]) -> Vec<PathBuf> {
     files
         .iter()
@@ -1204,6 +1221,7 @@ fn new_files(files: &[PathBuf], entries: &[uploader::StateEntry]) -> Vec<PathBuf
             match uploader::sha1_file(f) {
                 Ok(sha) => {
                     uploader::state_lookup(entries, &uploader::sha1_hex(&sha), size).is_none()
+                        && file_stable(f)
                 }
                 Err(_) => false,
             }
@@ -1365,6 +1383,20 @@ mod cli_tests {
         assert!(parse_upload_args(&args).is_err());
         let args: Vec<String> = ["/x.jpg"].iter().map(|s| s.to_string()).collect();
         assert_eq!(parse_upload_args(&args).unwrap().threads, 1);
+    }
+
+    #[test]
+    fn file_stable_rejects_empty_and_missing() {
+        let dir = std::env::temp_dir().join(format!("photodrop-stable-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let empty = dir.join("empty.bin");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(!file_stable(&empty));
+        assert!(!file_stable(&dir.join("missing.bin")));
+        let full = dir.join("full.bin");
+        std::fs::write(&full, b"data").unwrap();
+        assert!(file_stable(&full));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -58,13 +58,13 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Parallel uploads in photodrop (`upload -t/--threads`, shared rate bucket, ordered results)
 - [ ] New-subfolder detection during live watch (GoogleUnlimited #13)
 - [ ] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7)
-- [ ] Size-stability + lock checks before uploading (no torn files)
+- [x] Size-stability checks before uploading in watch (no torn files; two-probe size+mtime, zero-byte skipped)
 - [ ] Two-way rename/delete sync via local DB (gotohp #61) — opt-in only
 
 ## Distribution & platforms
 - [x] CI: Linux/Windows/macOS build+test (both repos)
 - [x] Tag releases with per-OS archives + SHA256SUMS (photodrop workflow; gphotos Linux)
-- [ ] aarch64 Linux/macOS artifacts (GoogleUnlimited #16)
+- [x] aarch64 Linux/macOS artifacts (GoogleUnlimited #16) — release matrix + CI compile checks
 - [ ] crates.io publish + cargo-binstall metadata (photodrop)
 - [ ] Homebrew tap (photodrop), own Scoop bucket; Winget only on real demand
 - [ ] Unsigned-binary guidance banners (Gatekeeper/SmartScreen steps) in release notes
@@ -110,7 +110,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
 - [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
 - [x] Doctor/preflight command (curl, python3, credential, bearer, state checks)
-- [ ] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
+- [x] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
 - [ ] Notify-only update check (24h cached, opt-out) — never silent self-update
 
 ### Deliberately not (with reasons)
