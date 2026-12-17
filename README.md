@@ -32,7 +32,7 @@ cd photodrop
 photodrop version
 ```
 
-Prebuilt binaries are on the [releases page](https://github.com/sahilwasgood/photodrop/releases/tag/v0.1.0)
+Prebuilt binaries are on the [releases page](https://github.com/sahilwasgood/photodrop/releases/tag/v0.2.0)
 (Linux x86_64/aarch64, macOS, Windows), and `Formula/photodrop.rb` is ready to drop into a Homebrew tap.
 
 **Windows (PowerShell)**
@@ -111,7 +111,7 @@ and return the existing mediaKey (`--force` uploads anyway).
 | Albums | Create, add by key, AUTO per-folder, 500-item batches, 20k split naming. |
 | Live Photos | Metadata and filename pairing, blueprint commit, update-existing reconcile. |
 | Dates | `--date-from-filename` with gotohp's exact P1–P4 patterns (local timezone, noon default for date-only); Google Takeout sidecar JSON (`photoTakenTime`) wins when present. |
-| Safety | Retry-After-aware retries, encrypted-token and token-binding credentials fail with clear guidance, never silently. |
+| Safety | Retry-After-aware retries, encrypted-token and token-binding credentials fail with clear guidance, never silently. Account-safety guardrails: `--daily-cap N`, `--require-charging`, `--min-battery <pct>` (Linux), stall watchdog on uploads, temp/placeholder pre-flight skips. |
 
 ## Limitations (honest)
 
