@@ -26,7 +26,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Resolve album by existing name (fuzzy + confirm; never silent duplicate) — gotohp #110
 - [ ] Shared-album upload targets — gotohp #119
 - [ ] Archive-after-upload option — gotohp #71
-- [ ] Album picker in gphotos upload popup (name/key/auto)
+- [x] Album picker in gphotos upload popup (name/key/auto) — done (autocomplete picker + by-name resolve)
 
 ## Sign-in & accounts
 - [x] Browser-cookie capture (`--from-browser`), ADB logcat import, manual paste
@@ -41,16 +41,16 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Platform-standard button/target sizes (44pt-class)
 - [x] Visible backup/upload status pill with Photos vocabulary (Preparing/Backing up/Done/Paused) — done in gphotos top bar
 - [x] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive pattern) — done (see round-2 list)
-- [ ] Empty-library state with one-click upload (partially: text state exists)
-- [ ] Dismissible error panel with counts (never modal-blocking) — gotohp #120
+- [x] Empty-library state with one-click upload (partially: text state exists) — done (Upload button on empty Recent)
+- [x] Dismissible error panel with counts (never modal-blocking) — gotohp #120 — done: top-bar error strip + session count
 - [x] Preview-before-upload list with will-upload/already-there/unsupported marks — gotohp #73 — done: popup marks (already-uploaded via resume state, too-large pre-flight)
 - [ ] Keyboard: `u` upload picker (done), help card entries for all shortcuts
 
 ## Playback (gphotos)
 - [x] In-app streaming player, hover previews, per-file resume
 - [ ] Resume prompt Ask/Never/Always setting (VLC lesson) instead of silent resume
-- [ ] Seek-bar hover timestamp tooltip (mpv lesson); wheel seek ±10s over bar
-- [ ] Double-click fullscreen; space/k play-pause discoverability in help card
+- [x] Seek-bar hover timestamp tooltip (mpv lesson); wheel seek ±10s over bar — already in player (uosc port)
+- [x] Double-click fullscreen; space/k play-pause discoverability in help card — already in player + help card
 - [ ] Playback settings section (auto-hide timing never/auto/always, seek steps)
 
 ## Automation (watcher)
@@ -99,7 +99,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
 - [ ] Tombstones for deleted duplicates in state DB (Immich #23897 lesson)
 - [ ] Quota projection + trash-aware accounting in storage reports
-- [ ] Bookmarks/import from Takeout JSON sidecars + filename-date fallback chain audit
+- [x] Bookmarks/import from Takeout JSON sidecars + filename-date fallback chain audit — sidecar timestamps done in photodrop; filename-date chain is P1-P4
 
 ### From GitHub ecosystem (Immich/PhotoPrism/rclone/gallery-dl/gotohp requests)
 - [ ] Sharing improvements are the #1 ecosystem ask (Immich #12614: 1020 reactions) — blocked on Google web RPC limits; keep web-handoff honest
