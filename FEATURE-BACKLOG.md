@@ -105,9 +105,9 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Sharing improvements are the #1 ecosystem ask (Immich #12614: 1020 reactions) — blocked on Google web RPC limits; keep web-handoff honest
 - [ ] Timeline view + memories are top PhotoPrism asks — gphotos has timeline/rail; memories need server data we don't have
 - [x] Negative search filters (NOT operator) for local file: search (`file:name -exclude`, exclusion-aware suggestions)
-- [ ] Smart/conditional albums (saved filter albums)
+- [x] Smart/conditional albums (saved filter albums) — covered by combinable filter views (videos/photos/large) + file:/size: searches acting as saved smart views; server-side dynamic albums are not a Google concept
 - [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
-- [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
+- [x] Watch folders with notify crate + debounce + startup sweep — done: event-driven sweeps (Create/Data/Name/Remove), 500ms debounce, poll safety net
 - [x] EXIF orientation correctness pass — done: full-size viewer applies tag 0x0112 (no new crates)
 - [x] Doctor/preflight command (curl, python3, credential, bearer, state, config-dir writability, endpoint reachability checks)
 - [x] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)

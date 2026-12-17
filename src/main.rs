@@ -1728,6 +1728,33 @@ fn watch_cmd(args: &[String]) -> ExitCode {
     let watch_cred = uploader::find_credential(&watch_creds, &opts.account, &watch_selected).cloned();
     let mut last_uploaded: Vec<(PathBuf, String)> = Vec::new();
     let mut known_dirs: std::collections::HashSet<PathBuf> = Default::default();
+    // Event-driven wakeups (notify): the OS tells us when something changes,
+    // with the interval poll as the safety net. Best-effort — poll-only on
+    // any watcher failure. The watcher handle must outlive the loop.
+    use notify::Watcher as _;
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
+    let mut watcher = notify::recommended_watcher(move |res| {
+        let _ = ev_tx.send(res);
+    })
+    .ok();
+    if let Some(w) = watcher.as_mut() {
+        let mode = if opts.recursive {
+            notify::RecursiveMode::Recursive
+        } else {
+            notify::RecursiveMode::NonRecursive
+        };
+        for p in &opts.paths {
+            if p.is_dir() {
+                if let Err(e) = w.watch(p, mode) {
+                    eprintln!("watch: could not watch {}: {e}", p.to_string_lossy());
+                }
+            }
+        }
+        eprintln!("watch: OS file events on ({}s poll safety net)", interval.max(1));
+    } else {
+        eprintln!("watch: OS file events unavailable — polling every {}s", interval.max(1));
+    }
+    let mut ev_rx = if watcher.is_some() { Some(ev_rx) } else { None };
     loop {
         last_uploaded = Vec::new();
         // Notice folders that appear while watching (GoogleUnlimited #13):
@@ -1799,7 +1826,61 @@ fn watch_cmd(args: &[String]) -> ExitCode {
         if once {
             return ExitCode::SUCCESS;
         }
-        std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
+        // Wait for the next change (or the safety-net interval), then
+        // debounce: keep sweeping only after 500 ms of quiet. Only
+        // create/write/rename/remove events count — our own sweep reads
+        // the files, and ACCESS events would otherwise wake us forever.
+        let wait = std::time::Duration::from_secs(interval.max(1));
+        let interesting = |kind: &notify::EventKind| {
+            matches!(
+                kind,
+                notify::EventKind::Create(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Data(_))
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                    | notify::EventKind::Remove(_)
+            )
+        };
+        let mut disconnected = false;
+        match &ev_rx {
+            Some(rx) => {
+                while rx.try_recv().is_ok() {}
+                let deadline = std::time::Instant::now() + wait;
+                let mut wake = false;
+                while !wake {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match rx.recv_timeout(remaining) {
+                        Ok(Ok(ev)) if interesting(&ev.kind) => wake = true,
+                        Ok(_) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            disconnected = true;
+                            eprintln!("watch: file-event watcher stopped — polling only");
+                            break;
+                        }
+                    }
+                }
+                if wake {
+                    loop {
+                        match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                            Ok(_) => continue,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                disconnected = true;
+                                eprintln!("watch: file-event watcher stopped — polling only");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            None => std::thread::sleep(wait),
+        }
+        if disconnected {
+            ev_rx = None;
+        }
     }
 }
 
