@@ -72,6 +72,8 @@ fn print_help() {
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
          \x20 --check-only      full new/exists/unsupported report, uploads nothing\n\
          \x20 --daily-cap <n>   stop after n uploads today (0 = no cap; account-safety guard)\n\
+         \x20 --require-charging  refuse unless AC power is connected (Linux)\n\
+         \x20 --min-battery <pct> refuse below this battery percent (Linux)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
          \x20 --max-files <n>     stop after n files (0 = no cap)\n\
          \x20 --threads <n> | -t <n>  parallel uploads (default 1; rate-paced)\n\
@@ -321,6 +323,8 @@ struct UploadArgs {
     threads: usize,
     check_only: bool,
     daily_cap: usize,
+    require_charging: bool,
+    min_battery: u32,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -346,6 +350,8 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         threads: 1,
         check_only: false,
         daily_cap: 0,
+        require_charging: false,
+        min_battery: 0,
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -376,6 +382,11 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
             "--check-only" => out.check_only = true,
+            "--require-charging" => out.require_charging = true,
+            "--min-battery" => {
+                let v = next(&mut i)?;
+                out.min_battery = v.parse().map_err(|_| format!("--min-battery needs a percent, got {v}"))?;
+            }
             "--daily-cap" => {
                 let v = next(&mut i)?;
                 out.daily_cap = v.parse().map_err(|_| format!("--daily-cap needs a number, got {v}"))?;
@@ -818,6 +829,40 @@ fn organize_cmd(args: &[String]) -> ExitCode {
     if failed > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
+// (AC online?, battery percent) from /sys — Linux only, None elsewhere.
+fn power_supply_state() -> Option<(bool, Option<u32>)> {
+    #[cfg(target_os = "linux")]
+    {
+        let base = Path::new("/sys/class/power_supply");
+        let rd = std::fs::read_dir(base).ok()?;
+        let (mut ac, mut batt): (Option<bool>, Option<u32>) = (None, None);
+        for e in rd.flatten() {
+            let d = e.path();
+            let Ok(kind) = std::fs::read_to_string(d.join("type")) else { continue };
+            let kind = kind.trim();
+            let read = |f: &str| std::fs::read_to_string(d.join(f)).ok().map(|v| v.trim().to_string());
+            match kind {
+                "Mains" | "USB" | "AC" => {
+                    if ac.is_none() {
+                        ac = read("online").map(|v| v == "1");
+                    }
+                }
+                "Battery" => {
+                    if batt.is_none() {
+                        batt = read("capacity").and_then(|v| v.parse().ok());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some((ac.unwrap_or(false), batt))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 fn upload_cmd(args: &[String]) -> ExitCode {
     let opts = match parse_upload_args(args) {
         Ok(o) => o,
@@ -968,6 +1013,30 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         if files.len() > remaining {
             eprintln!("daily cap: only {remaining} of {} file(s) will upload today ({done_today} already done, cap {})", files.len(), opts.daily_cap);
             files.truncate(remaining);
+        }
+    }
+    if opts.require_charging || opts.min_battery > 0 {
+        match power_supply_state() {
+            None => {
+                eprintln!("power gate: --require-charging/--min-battery are only supported on Linux");
+                return ExitCode::FAILURE;
+            }
+            Some((ac_online, batt_pct)) => {
+                if opts.require_charging && !ac_online {
+                    eprintln!("power gate: not on AC power — plug in or drop --require-charging");
+                    return ExitCode::FAILURE;
+                }
+                if opts.min_battery > 0 {
+                    match batt_pct {
+                        Some(pct) if pct < opts.min_battery => {
+                            eprintln!("power gate: battery at {pct}% is below --min-battery {}% — nothing uploaded", opts.min_battery);
+                            return ExitCode::FAILURE;
+                        }
+                        Some(pct) => eprintln!("power gate: battery {pct}% ok"),
+                        None => eprintln!("power gate: no battery readings found — proceeding"),
+                    }
+                }
+            }
         }
     }
     let classified = if opts.pair_live_photos {
