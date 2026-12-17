@@ -1184,6 +1184,7 @@ pub fn upload_one(
                 if key.is_empty() {
                     return Err("commit succeeded without a media key".into());
                 }
+                verify_committed(cred, cache, &sha1, &key)?;
                 return Ok(UploadOutcome { media_key: key, existing: false });
             }
             Some(resp) if resp.status == 429 || resp.status >= 500 => {
@@ -1579,6 +1580,48 @@ pub fn state_lookup(entries: &[StateEntry], sha1: &str, size: u64) -> Option<Str
         .map(|e| e.media_key.clone())
 }
 
+
+// Global RPC pacing: Google caps commit-phase RPCs at 480/min/user
+// (gotohp #114). Stay well under it; sequential uploads rarely approach
+// this, but large batches must flatten instead of erroring out.
+pub const MAX_RPC_PER_MIN: usize = 400;
+
+pub struct RateLimiter {
+    stamps: std::collections::VecDeque<std::time::Instant>,
+}
+
+fn rpc_would_block(count: usize, cost: usize) -> bool {
+    count + cost > MAX_RPC_PER_MIN
+}
+
+impl RateLimiter {
+    pub fn new() -> Self {
+        RateLimiter { stamps: Default::default() }
+    }
+
+    pub fn acquire(&mut self, cost: usize) {
+        loop {
+            let cutoff = std::time::Instant::now() - Duration::from_secs(60);
+            while self.stamps.front().map(|t| *t <= cutoff).unwrap_or(false) {
+                self.stamps.pop_front();
+            }
+            if !rpc_would_block(self.stamps.len(), cost) {
+                let now = std::time::Instant::now();
+                for _ in 0..cost.max(1) {
+                    self.stamps.push_back(now);
+                }
+                return;
+            }
+            let wait = self
+                .stamps
+                .front()
+                .map(|t| (*t + Duration::from_secs(60)).saturating_duration_since(std::time::Instant::now()))
+                .unwrap_or(Duration::from_secs(1));
+            std::thread::sleep(wait.max(Duration::from_millis(100)));
+        }
+    }
+}
+
 pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (bool, String) {
     let (creds, selected) = load_store();
     let Some(cred) = find_credential(&creds, account, &selected) else {
@@ -1602,7 +1645,9 @@ pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (boo
     let mut results = Vec::new();
     let mut succeeded = 0usize;
     let mut failed = 0usize;
+    let mut limiter = RateLimiter::new();
     for f in files {
+        limiter.acquire(3);
         match upload_one(&cred, &mut cache, f, quality, model, &UploadOpts { force: false, timestamp_override: None }) {
             Ok(outcome) => {
                 let key = outcome.media_key;
@@ -1763,5 +1808,19 @@ mod state_tests {
         assert_eq!(state_lookup(&loaded, "abc123", 43), None);
         assert_eq!(state_lookup(&loaded, "zzz", 42), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn rpc_would_block_at_cap() {
+        assert!(!rpc_would_block(0, 3));
+        assert!(!rpc_would_block(MAX_RPC_PER_MIN - 3, 3));
+        assert!(rpc_would_block(MAX_RPC_PER_MIN - 2, 3));
+        assert!(rpc_would_block(MAX_RPC_PER_MIN, 1));
     }
 }

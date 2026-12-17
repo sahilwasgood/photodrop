@@ -971,11 +971,18 @@ fn duplicates_cmd(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut cache: Option<(String, i64)> = None;
+    let (mut existing, mut new_count) = (0usize, 0usize);
     for f in &files {
         let Ok(sha) = uploader::sha1_file(f) else { continue };
         let key = check_duplicate(&cred, &mut cache, &sha);
+        if key.is_empty() {
+            new_count += 1;
+        } else {
+            existing += 1;
+        }
         println!("{}\t{}", f.to_string_lossy(), if key.is_empty() { "-" } else { &key });
     }
+    eprintln!("{existing} already uploaded, {new_count} new");
     ExitCode::SUCCESS
 }
 
