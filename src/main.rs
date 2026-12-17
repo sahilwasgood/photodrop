@@ -75,6 +75,7 @@ fn print_help() {
          \x20 --require-charging  refuse unless AC power is connected (Linux)\n\
          \x20 --min-battery <pct> refuse below this battery percent (Linux)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
+         \x20 --errors-append     append to the errors file instead of replacing it\n\
          \x20 --max-files <n>     stop after n files (0 = no cap)\n\
          \x20 --threads <n> | -t <n>  parallel uploads (default 1; rate-paced)\n\
          \x20 -                  read file paths from stdin (one per line) in upload\n\
@@ -319,6 +320,7 @@ struct UploadArgs {
     disable_filter: bool,
     dry_run: bool,
     errors_file: String,
+    errors_append: bool,
     max_files: usize,
     threads: usize,
     check_only: bool,
@@ -346,6 +348,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         disable_filter: false,
         dry_run: false,
         errors_file: String::new(),
+        errors_append: false,
         max_files: 0,
         threads: 1,
         check_only: false,
@@ -381,6 +384,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
+            "--errors-append" => out.errors_append = true,
             "--check-only" => out.check_only = true,
             "--require-charging" => out.require_charging = true,
             "--min-battery" => {
@@ -1287,7 +1291,17 @@ fn upload_cmd(args: &[String]) -> ExitCode {
             .filter_map(|r| r["path"].as_str().map(|x| x.to_string()))
             .collect();
         let body = if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) };
-        if let Err(e) = std::fs::write(&opts.errors_file, body) {
+        let write_res = if opts.errors_append {
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&opts.errors_file)
+                .and_then(|mut f| f.write_all(body.as_bytes()))
+        } else {
+            std::fs::write(&opts.errors_file, body)
+        };
+        if let Err(e) = write_res {
             eprintln!("warning: could not write errors file: {e}");
         }
     }
