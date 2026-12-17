@@ -151,8 +151,9 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 - [x] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares) — done (JPEG segment strip, orientation preserved)
 - [x] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24) — done (yellow-dot marker, nothing auto-trashed)
 - [x] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer) — done (probe+extract cached, synthetic-fixture tested; no real device file available)
+- [x] Video derivatives in viewer: 5 s GIF + 3x3 storyboard PNG via ffmpeg (kazexor GifAndZip/Storyboard)
 - [x] Sidebar section hide toggles in Settings (kazexor BottomNavController analog) — done
-- [ ] Storage audit: charged-vs-free listing already via Storage page; add "biggest items" once sizes are scanned in bulk
+- [x] Storage audit: charged-vs-free listing + biggest items (hogs view over scanned sizes, "uses storage" marks) — already covered
 
 ### Android-only / blocked (documented, not ported)
 - MicroG-RE/GMS routing, clone packaging, launcher icons, Play auto-update guard: Android packaging, N/A on desktop.
