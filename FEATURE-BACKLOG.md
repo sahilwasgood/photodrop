@@ -84,7 +84,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Player seek-bar hover timestamp tooltip; wheel seek over bar (mpv)
 - [ ] Resume Ask/Never/Always setting (VLC); double-click fullscreen; space/k hints in help card
 - [ ] Upload source + quality + size in per-item Info panel (Photos provenance)
-- [ ] Pre-flight limits surfacing (photo ≤200MB/200MP, video ≤10GB) with named skip reasons (OneDrive catalogue pattern)
+- [x] Pre-flight limits surfacing (photo ≤200MB, video ≤10GB) with named skip reasons (OneDrive catalogue pattern); 200MP dimension check not done
 - [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
 - [ ] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI + app
 - [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists

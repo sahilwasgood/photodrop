@@ -395,6 +395,21 @@ fn supported(path: &Path) -> bool {
     PHOTO_EXTS.contains(&ext.as_str()) || VIDEO_EXTS.contains(&ext.as_str())
 }
 
+// Google Photos server-side limits, surfaced before uploading as a named
+// skip reason instead of a late commit failure. (The 200 MP photo rule
+// needs dimension decoding; size is the cheap pre-flight we can do.)
+fn oversize_reason(path: &Path) -> Option<&'static str> {
+    let size = std::fs::metadata(path).map(|m| m.len()).ok()?;
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    if VIDEO_EXTS.contains(&ext.as_str()) && size > 10 * 1024 * 1024 * 1024 {
+        Some("video exceeds the Google Photos 10 GB limit")
+    } else if PHOTO_EXTS.contains(&ext.as_str()) && size > 200 * 1024 * 1024 {
+        Some("photo exceeds the Google Photos 200 MB limit")
+    } else {
+        None
+    }
+}
+
 fn expand_inputs(paths: &[PathBuf], recursive: bool, exclude: &str, filter: bool) -> Vec<PathBuf> {
     fn walk(dir: &Path, recursive: bool, exclude: &str, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -749,6 +764,18 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                     let slot: Slot = match &work_ref[wi] {
                         livephoto::Work::Single(f) => {
                             eprintln!("[{}/{}] {}", wi + 1, total_work, f.to_string_lossy());
+                            if let Some(reason) = oversize_reason(f) {
+                                slots.lock().unwrap()[wi] = Some((
+                                    serde_json::json!({
+                                        "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                                        "success": false, "skipped": true, "error": reason,
+                                    }),
+                                    None,
+                                    None,
+                                    3,
+                                ));
+                                continue;
+                            }
                             let ts_override = if opts.date_from_filename {
                                 date_from_filename(f)
                             } else {
@@ -885,7 +912,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         let (value, key, entry, kind) = slot;
         match kind {
             0 => succeeded += 1,
-            1 => skipped += 1,
+            1 | 3 => skipped += 1,
             _ => failed += 1,
         }
         if let Some(k) = key {
@@ -1396,6 +1423,28 @@ mod cli_tests {
         let full = dir.join("full.bin");
         std::fs::write(&full, b"data").unwrap();
         assert!(file_stable(&full));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversize_reason_names_the_limit() {
+        let dir = std::env::temp_dir().join(format!("photodrop-oversize-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let small = dir.join("a.jpg");
+        std::fs::write(&small, b"x").unwrap();
+        assert_eq!(oversize_reason(&small), None);
+        assert_eq!(oversize_reason(&dir.join("missing.jpg")), None);
+        // sparse file just over the photo limit: metadata only, no big write
+        let big = dir.join("big.jpg");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(200 * 1024 * 1024 + 1).unwrap();
+        drop(f);
+        assert_eq!(oversize_reason(&big), Some("photo exceeds the Google Photos 200 MB limit"));
+        let bigv = dir.join("big.mp4");
+        let f = std::fs::File::create(&bigv).unwrap();
+        f.set_len(10 * 1024 * 1024 * 1024 + 1).unwrap();
+        drop(f);
+        assert_eq!(oversize_reason(&bigv), Some("video exceeds the Google Photos 10 GB limit"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
