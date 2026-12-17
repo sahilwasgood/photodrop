@@ -17,15 +17,15 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Global rate bucket ≤480 RPC/min with cooperative pause-all on 429 — done: 400/min shared bucket
 - [x] Verify-after-commit (re-query by mediaKey before marking done/deleting local) — done: hash-check must return committed key
 - [x] `--check-only` full report (new/exists/failed counts without uploading) — done: new/exists/unsupported report
-- [ ] Chunked/resumable PUT if server session supports range queries (currently whole-file)
+- [ ] Chunked/resumable PUT if server session supports range queries (currently whole-file) — researched 2026-12-17: mobile Scotty session has no documented range-resume; whole-file PUT with same-session retry is the safe path, revisiting needs a live protocol probe
 - [x] `--workers N` with central rate bucket (default sequential remains) — done as -t/--threads
-- [ ] Quality-aware force: offer replace when server copy is Storage Saver (gotohp #26)
+- [ ] Quality-aware force: offer replace when server copy is Storage Saver (gotohp #26) — blocked: hash-check response gives no quality field we can parse reliably
 
 ## Albums & organization
 - [x] Create album, add by key, AUTO per-folder, 500-batching, 20k split naming
 - [x] Resolve album by existing name (fuzzy + confirm; never silent duplicate) — gotohp #110 — done in gphotos (web album list); photodrop CLI documented limitation (no list RPC on mobile protocol)
 - [ ] Shared-album upload targets — gotohp #119
-- [ ] Archive-after-upload option — gotohp #71
+- [ ] Archive-after-upload option — gotohp #71 — blocked: upload commit response carries no dedup key, and archiving needs it; would need a post-upload list lookup by mediaKey first
 - [x] Album picker in gphotos upload popup (name/key/auto) — done (autocomplete picker + by-name resolve)
 
 ## Sign-in & accounts
