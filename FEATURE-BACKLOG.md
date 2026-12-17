@@ -104,7 +104,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 ### From GitHub ecosystem (Immich/PhotoPrism/rclone/gallery-dl/gotohp requests)
 - [ ] Sharing improvements are the #1 ecosystem ask (Immich #12614: 1020 reactions) — blocked on Google web RPC limits; keep web-handoff honest
 - [ ] Timeline view + memories are top PhotoPrism asks — gphotos has timeline/rail; memories need server data we don't have
-- [ ] Negative search filters (NOT operator) for local file: search
+- [x] Negative search filters (NOT operator) for local file: search (`file:name -exclude`, exclusion-aware suggestions)
 - [ ] Smart/conditional albums (saved filter albums)
 - [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
 - [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
