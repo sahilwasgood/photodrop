@@ -150,7 +150,7 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 - [x] Photos Wrapped stats page from local scan (per-year/month counts, busiest day) (kazexor Wrapped + loki LibraryReports) — done (storage window)
 - [x] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares) — done (JPEG segment strip, orientation preserved)
 - [x] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24) — done (yellow-dot marker, nothing auto-trashed)
-- [ ] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer)
+- [x] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer) — done (probe+extract cached, synthetic-fixture tested; no real device file available)
 - [x] Sidebar section hide toggles in Settings (kazexor BottomNavController analog) — done
 - [ ] Storage audit: charged-vs-free listing already via Storage page; add "biggest items" once sizes are scanned in bulk
 
