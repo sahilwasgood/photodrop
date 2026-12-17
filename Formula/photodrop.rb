@@ -5,28 +5,28 @@
 class Photodrop < Formula
   desc "Drop photos and videos into Google Photos from the terminal"
   homepage "https://github.com/sahilwasgood/photodrop"
-  version "0.1.0"
+  version "0.2.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-macos-arm64.tar.gz"
-      sha256 "13ff85cadf7dc15fbfe7b6c8c3a776cbd064ba230560dfc5b92c4e1a431ea1d5"
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.2.0/photodrop-macos-arm64.tar.gz"
+      sha256 "e4bfc21cd90ea791580dfb55fd183361bc68730f632fc23f46602de1b996e666"
     end
     on_intel do
-      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-macos-x86_64.tar.gz"
-      sha256 "675ebc1bd734a36942a5139481d03b35f70e8e497cc73320fffbee50dc14e89e"
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.2.0/photodrop-macos-x86_64.tar.gz"
+      sha256 "29f473f1fce10207b1abdefb34834a5150416cb2bfde5e0c015fd549a7b83dd7"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-linux-x86_64.tar.gz"
-      sha256 "8a19ee30da16bbc0c8899e49eb11a492444955bf3951d42f712fc0dcd63d5aed"
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.2.0/photodrop-linux-x86_64.tar.gz"
+      sha256 "9f6332ed412428be30cea0afaab649592491fdd475da00eddd319eaf9d39816c"
     end
     on_arm do
-      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-linux-aarch64.tar.gz"
-      sha256 "cfedd8a8ba6f5367dbb17225a65792d1822fc7cd5541b034e7aac3da0fd53d54"
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.2.0/photodrop-linux-aarch64.tar.gz"
+      sha256 "27471bd6cb4e14607f9dccc2f240e1db29c6d2c8a84b037544a1f7c8b82bb4b7"
     end
   end
 
