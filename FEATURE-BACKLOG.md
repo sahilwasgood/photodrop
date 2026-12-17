@@ -33,7 +33,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Phone prompt/passkey QR guidance; browser auto-close on capture (gphotos)
 - [ ] Token-binding credential support (ADB-imported alias credentials)
 - [ ] Daily upload cap / ramp guardrails with clear warnings (account-safety UX)
-- [ ] Notify-only update check (24h cached, opt-out env) — no silent self-update
+- [x] Notify-only update check (24h cached, opt-out env) — no silent self-update — done in photodrop doctor
 
 ## Library UX (gphotos)
 - [x] Top-bar Upload button; drag-and-drop staging with review popup
@@ -111,7 +111,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
 - [x] Doctor/preflight command (curl, python3, credential, bearer, state, config-dir writability, endpoint reachability checks)
 - [x] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
-- [ ] Notify-only update check (24h cached, opt-out) — never silent self-update
+- [x] Notify-only update check (24h cached, opt-out) — never silent self-update — done in photodrop doctor
 
 ### Deliberately not (with reasons)
 - [ ] Ask-Photos-style LLM search — mobile-only at Google, no third-party API basis

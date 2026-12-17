@@ -27,7 +27,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("version") | Some("--version") | Some("-v") => {
-            println!("photodrop 0.1.0");
+            println!("photodrop {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Some("creds") => creds_cmd(&args[1..]),
@@ -1228,6 +1228,61 @@ mod tests {
 }
 
 
+fn version_newer(latest: &str, current: &str) -> bool {
+    let nums = |v: &str| -> Vec<u64> {
+        v.trim_start_matches('v')
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|p| p.parse().ok())
+            .collect()
+    };
+    let (a, b) = (nums(latest), nums(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+// Notify-only update check: GitHub latest release, cached 24h on disk.
+// Failures are silent-ok (doctor must not fail over an update probe).
+fn latest_release_tag() -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache_path = uploader::photodrop_config_dir().join("update-check.json");
+    if let Ok(text) = std::fs::read_to_string(&cache_path) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            let ts = v.get("ts").and_then(|t| t.as_u64()).unwrap_or(0);
+            if now.saturating_sub(ts) < 24 * 3600 {
+                if let Some(tag) = v.get("latest").and_then(|t| t.as_str()) {
+                    if !tag.is_empty() {
+                        return Some(tag.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let out = std::process::Command::new("curl")
+        .args(["-fsSL", "--max-time", "8", "-H", "User-Agent: photodrop-doctor",
+               "https://api.github.com/repos/sahilwasgood/photodrop/releases/latest"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let tag = v.get("tag_name")?.as_str()?.to_string();
+    let _ = std::fs::create_dir_all(uploader::photodrop_config_dir());
+    let _ = std::fs::write(
+        &cache_path,
+        serde_json::json!({"ts": now, "latest": tag}).to_string(),
+    );
+    Some(tag)
+}
+
 fn doctor_cmd() -> ExitCode {
     let mut ok = true;
     let mut report = |name: &str, passed: bool, detail: &str| {
@@ -1276,6 +1331,17 @@ fn doctor_cmd() -> ExitCode {
         dns_ok,
         if dns_ok { "photos.googleapis.com:443 reachable" } else { "photos.googleapis.com:443 unreachable — check network/DNS" },
     );
+    if std::env::var("PHOTODROP_NO_UPDATE_CHECK").is_ok() {
+        report("update check", true, "skipped (PHOTODROP_NO_UPDATE_CHECK=1)");
+    } else {
+        match latest_release_tag() {
+            Some(tag) if version_newer(&tag, env!("CARGO_PKG_VERSION")) => {
+                report("update check", true, &format!("{tag} available (you have {}) — see GitHub releases", env!("CARGO_PKG_VERSION")));
+            }
+            Some(tag) => report("update check", true, &format!("up to date ({tag} is latest)")),
+            None => report("update check", true, "could not check (offline?) — not fatal"),
+        }
+    }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -1505,6 +1571,15 @@ mod cli_tests {
         drop(f);
         assert_eq!(oversize_reason(&bigv), Some("video exceeds the Google Photos 10 GB limit"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn version_newer_compares_numeric_parts() {
+        assert!(version_newer("v0.2.0", "0.1.9"));
+        assert!(version_newer("1.0", "0.9.9"));
+        assert!(!version_newer("v0.1.0", "0.1.0"));
+        assert!(!version_newer("0.1", "0.1.0"));
+        assert!(!version_newer("v0.0.9", "0.1.0"));
     }
 
     #[test]
