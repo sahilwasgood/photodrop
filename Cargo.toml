@@ -12,3 +12,22 @@ dirs = "6"
 
 [profile.release]
 opt-level = 2
+
+[package.metadata.binstall]
+disabled-strategies = ["compile"]
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "https://github.com/sahilwasgood/photodrop/releases/download/v{version}/photodrop-linux-x86_64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "https://github.com/sahilwasgood/photodrop/releases/download/v{version}/photodrop-linux-aarch64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "https://github.com/sahilwasgood/photodrop/releases/download/v{version}/photodrop-macos-x86_64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "https://github.com/sahilwasgood/photodrop/releases/download/v{version}/photodrop-macos-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "https://github.com/sahilwasgood/photodrop/releases/download/v{version}/photodrop-windows-x86_64.zip"
+pkg-fmt = "zip"
