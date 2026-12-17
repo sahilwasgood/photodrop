@@ -71,7 +71,7 @@ fn print_help() {
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
          \x20 --check-only      full new/exists/unsupported report, uploads nothing\n\
-         \x20 --daily-cap <n>   stop after n uploads today (0 = no cap; account-safety guard)\n\
+         \x20 --daily-cap <n>   stop after n uploads today (0 = no cap; account-safety guard; PHOTODROP_DAILY_CAP env works too)\n\
          \x20 --require-charging  refuse unless AC power is connected (Linux)\n\
          \x20 --min-battery <pct> refuse below this battery percent (Linux)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
@@ -352,7 +352,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         max_files: 0,
         threads: 1,
         check_only: false,
-        daily_cap: 0,
+        daily_cap: std::env::var("PHOTODROP_DAILY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         require_charging: false,
         min_battery: 0,
         pair_live_photos: false,
