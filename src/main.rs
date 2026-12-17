@@ -33,6 +33,8 @@ fn main() -> ExitCode {
         Some("creds") => creds_cmd(&args[1..]),
         Some("upload") => upload_cmd(&args[1..]),
         Some("verify") => verify_cmd(),
+        Some("doctor") => doctor_cmd(),
+        Some("watch") => watch_cmd(&args[1..]),
         Some("duplicates") | Some("check") => duplicates_cmd(&args[1..]),
         Some(other) => {
             eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
@@ -50,6 +52,8 @@ fn print_help() {
          \x20 photodrop creds add <oauth_token|-> | list | set <email> | remove <email>\n\
          \x20 photodrop verify\n\
          \x20 photodrop duplicates <file|dir>...\n\
+         \x20 photodrop doctor       check curl, credentials and bearer token\n\
+         \x20 photodrop watch [options] <dir>...   upload new files as they appear (or --once)\n\
          \x20 photodrop version\n\
          \n\
          Upload options:\n\
@@ -1084,6 +1088,145 @@ mod tests {
             Some("androidId=abc0123&Email=m%40e.com&Token=TOK&service=x")
         );
         assert_eq!(parse_adb_credential("nothing"), None);
+    }
+}
+
+
+fn doctor_cmd() -> ExitCode {
+    let mut ok = true;
+    let mut report = |name: &str, passed: bool, detail: &str| {
+        if !passed {
+            ok = false;
+        }
+        println!("{} {name}: {detail}", if passed { "ok" } else { "FAIL" });
+    };
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(o) if o.status.success() => {
+            let first = String::from_utf8_lossy(&o.stdout);
+            let name = first.lines().next().unwrap_or("curl").to_string();
+            report("curl", true, &name);
+        }
+        _ => report("curl", false, "not found — uploads need curl"),
+    }
+    match std::process::Command::new("python3").arg("--version").output() {
+        Ok(o) if o.status.success() => report("python3", true, "present (--from-browser available)"),
+        _ => report("python3", false, "not found (--from-browser unavailable; manual paste still works)"),
+    }
+    let (creds, selected) = uploader::load_store();
+    let cred = uploader::find_credential(&creds, "", &selected);
+    match cred {
+        Some(c) => {
+            report("credential", true, &format!("{} account(s), selected {}", creds.len(), c.email));
+            match uploader::refresh_bearer(c) {
+                Ok(_) => report("bearer token", true, "refresh works"),
+                Err(e) => report("bearer token", false, &e),
+            }
+        }
+        None => report("credential", false, "none — run: photodrop creds add --from-browser"),
+    }
+    let entries = uploader::load_state_at(&uploader::state_path());
+    report("resume state", true, &format!("{} uploaded file(s) remembered", entries.len()));
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn new_files(files: &[PathBuf], entries: &[uploader::StateEntry]) -> Vec<PathBuf> {
+    files
+        .iter()
+        .filter(|f| {
+            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+            match uploader::sha1_file(f) {
+                Ok(sha) => {
+                    uploader::state_lookup(entries, &uploader::sha1_hex(&sha), size).is_none()
+                }
+                Err(_) => false,
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+fn watch_cmd(args: &[String]) -> ExitCode {
+    let mut interval: u64 = 30;
+    let mut once = false;
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--once" => once = true,
+            "--interval" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse().ok()) {
+                    Some(v) => interval = v,
+                    None => {
+                        eprintln!("--interval needs seconds");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            other => rest.push(other.to_string()),
+        }
+        i += 1;
+    }
+    let opts = match parse_upload_args(&rest) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("photodrop watch: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if opts.paths.is_empty() {
+        eprintln!("usage: photodrop watch [--once] [--interval <secs>] [upload options] <dir>...");
+        return ExitCode::from(2);
+    }
+    for p in &opts.paths {
+        if let Err(e) = std::fs::metadata(p) {
+            eprintln!("invalid watch path {:?}: {e}", p.to_string_lossy());
+            return ExitCode::FAILURE;
+        }
+    }
+    let mode = if opts.quota { "quota" } else if opts.saver { "saver" } else { "free" };
+    loop {
+        let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
+        let entries = uploader::load_state_at(&uploader::state_path());
+        let fresh = new_files(&files, &entries);
+        if fresh.is_empty() {
+            eprintln!("watch: no new files among {}", files.len());
+        } else {
+            eprintln!("watch: uploading {} new file(s)", fresh.len());
+            let (ok, out) = uploader::upload_files_native(&fresh, mode, &opts.account);
+            println!("{out}");
+            if !ok {
+                eprintln!("watch: some uploads failed this sweep (will retry next sweep)");
+            }
+            // record successes into resume state
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&out) {
+                if let Some(results) = v.get("results").and_then(|r| r.as_array()) {
+                    for r in results {
+                        if r.get("success").and_then(|x| x.as_bool()) == Some(true) {
+                            if let (Some(path), Some(key)) = (
+                                r.get("path").and_then(|x| x.as_str()),
+                                r.get("mediaKey").and_then(|x| x.as_str()),
+                            ) {
+                                if let Ok(sha) = uploader::sha1_file(Path::new(path)) {
+                                    let entry = uploader::StateEntry {
+                                        path: path.to_string(),
+                                        size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                                        sha1: uploader::sha1_hex(&sha),
+                                        media_key: key.to_string(),
+                                        ts: 0,
+                                    };
+                                    uploader::record_state_at(&uploader::state_path(), &entry);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if once {
+            return ExitCode::SUCCESS;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
     }
 }
 
