@@ -1549,6 +1549,18 @@ pub struct StateEntry {
     pub sha1: String,
     pub media_key: String,
     pub ts: i64,
+    // mtime (ns since epoch) at record time; 0 = unknown (legacy entries).
+    // Lets reruns skip re-hashing a file that has not changed on disk.
+    pub mtime_ns: u64,
+}
+
+pub fn mtime_ns_of(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 pub fn sha1_hex(digest: &[u8; 20]) -> String {
@@ -1580,6 +1592,7 @@ pub fn load_state_at(path: &Path) -> Vec<StateEntry> {
                         sha1: x.get("sha1")?.as_str()?.to_string(),
                         media_key: x.get("mediaKey")?.as_str()?.to_string(),
                         ts: x.get("ts").and_then(|t| t.as_i64()).unwrap_or(0),
+                        mtime_ns: x.get("mtimeNs").and_then(|t| t.as_u64()).unwrap_or(0),
                     })
                 })
                 .collect()
@@ -1594,10 +1607,23 @@ pub fn record_state_at(path: &Path, entry: &StateEntry) -> bool {
     let value = serde_json::json!({
         "entries": entries.iter().map(|e| serde_json::json!({
             "path": e.path, "size": e.size, "sha1": e.sha1,
-            "mediaKey": e.media_key, "ts": e.ts,
+            "mediaKey": e.media_key, "ts": e.ts, "mtimeNs": e.mtime_ns,
         })).collect::<Vec<_>>(),
     });
     write_secret(path, &value.to_string())
+}
+
+// Path+size+mtime cache hit: same file untouched since recording, so its
+// SHA-1 (and upload) can be skipped entirely. mtime_ns 0 never matches.
+pub fn state_lookup_path(entries: &[StateEntry], path: &Path, size: u64, mtime_ns: u64) -> Option<String> {
+    if mtime_ns == 0 {
+        return None;
+    }
+    let path_str = path.to_string_lossy();
+    entries
+        .iter()
+        .find(|e| e.path == path_str && e.size == size && e.mtime_ns == mtime_ns)
+        .map(|e| e.media_key.clone())
 }
 
 pub fn state_lookup(entries: &[StateEntry], sha1: &str, size: u64) -> Option<String> {
@@ -1856,12 +1882,18 @@ mod state_tests {
             sha1: "abc123".into(),
             media_key: "KEY1".into(),
             ts: 7,
+            mtime_ns: 12345,
         };
         assert!(record_state_at(&path, &entry));
         let loaded = load_state_at(&path);
         assert_eq!(state_lookup(&loaded, "abc123", 42).as_deref(), Some("KEY1"));
         assert_eq!(state_lookup(&loaded, "abc123", 43), None);
         assert_eq!(state_lookup(&loaded, "zzz", 42), None);
+        // path cache: exact path+size+mtime hits, any drift misses
+        assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/a.jpg"), 42, 12345).as_deref(), Some("KEY1"));
+        assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/a.jpg"), 42, 999), None);
+        assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/a.jpg"), 42, 0), None);
+        assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/b.jpg"), 42, 12345), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

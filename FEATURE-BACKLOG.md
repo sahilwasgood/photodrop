@@ -95,7 +95,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 ### From communities (Reddit/XDA/DataHoarder pain, ranked by recurrence)
 - [x] Errors export + resume state (photodrop); per-file retry panel tracked under gphotos UI items
 - [ ] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode
-- [ ] Hash cache by path+size+mtime so reruns don't re-hash everything
+- [x] Hash cache by path+size+mtime so reruns don't re-hash everything (mtimeNs in state DB, hash fallback on drift)
 - [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
 - [ ] Tombstones for deleted duplicates in state DB (Immich #23897 lesson)
 - [ ] Quota projection + trash-aware accounting in storage reports

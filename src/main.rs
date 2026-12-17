@@ -761,13 +761,17 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                             // Resume state: identical content already uploaded
                             // in an earlier run is skipped without any network.
                             let (file_sha, state_hit) = if state_enabled {
-                                match uploader::sha1_file(f) {
-                                    Ok(sha) => {
-                                        let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
-                                        let hit = uploader::state_lookup(state_ref, &uploader::sha1_hex(&sha), size);
-                                        (Some(sha), hit)
-                                    }
-                                    Err(_) => (None, None),
+                                let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                                // Unchanged on disk since recording? Skip hashing too.
+                                match uploader::state_lookup_path(state_ref, f, size, uploader::mtime_ns_of(f)) {
+                                    Some(key) => (None, Some(key)),
+                                    None => match uploader::sha1_file(f) {
+                                        Ok(sha) => {
+                                            let hit = uploader::state_lookup(state_ref, &uploader::sha1_hex(&sha), size);
+                                            (Some(sha), hit)
+                                        }
+                                        Err(_) => (None, None),
+                                    },
                                 }
                             } else {
                                 (None, None)
@@ -779,6 +783,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                     sha1: uploader::sha1_hex(&sha),
                                     media_key: key.to_string(),
                                     ts: 0,
+                                    mtime_ns: uploader::mtime_ns_of(f),
                                 })
                             };
                             let outcome_res = if let Some(key) = state_hit {
@@ -1193,6 +1198,9 @@ fn new_files(files: &[PathBuf], entries: &[uploader::StateEntry]) -> Vec<PathBuf
         .iter()
         .filter(|f| {
             let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+            if uploader::state_lookup_path(entries, f, size, uploader::mtime_ns_of(f)).is_some() {
+                return false; // unchanged since recording — no hash needed
+            }
             match uploader::sha1_file(f) {
                 Ok(sha) => {
                     uploader::state_lookup(entries, &uploader::sha1_hex(&sha), size).is_none()
@@ -1277,6 +1285,7 @@ fn watch_cmd(args: &[String]) -> ExitCode {
                                         sha1: uploader::sha1_hex(&sha),
                                         media_key: key.to_string(),
                                         ts: 0,
+                                        mtime_ns: uploader::mtime_ns_of(Path::new(path)),
                                     };
                                     uploader::record_state_at(&uploader::state_path(), &entry);
                                     last_uploaded.push((PathBuf::from(path), key.to_string()));
