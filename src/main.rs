@@ -422,6 +422,21 @@ fn supported(path: &Path) -> bool {
 // Google Photos server-side limits, surfaced before uploading as a named
 // skip reason instead of a late commit failure. (The 200 MP photo rule
 // needs dimension decoding; size is the cheap pre-flight we can do.)
+// Files that would upload as garbage: browser temp downloads and
+// zero-byte placeholders (some cloud sync tools leave these behind).
+fn preflight_skip_reason(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    for suf in [".crdownload", ".part", ".download", ".tmp", ".partial"] {
+        if name.ends_with(suf) {
+            return Some("looks like an unfinished download (temp suffix) — finish the download first");
+        }
+    }
+    if std::fs::metadata(path).map(|m| m.len()).ok() == Some(0) {
+        return Some("empty file (0 bytes) — placeholder or failed download?");
+    }
+    None
+}
+
 fn oversize_reason(path: &Path) -> Option<&'static str> {
     let size = std::fs::metadata(path).map(|m| m.len()).ok()?;
     let ext = path.extension()?.to_string_lossy().to_lowercase();
@@ -1077,7 +1092,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                     let slot: Slot = match &work_ref[wi] {
                         livephoto::Work::Single(f) => {
                             eprintln!("[{}/{}] {}", wi + 1, total_work, f.to_string_lossy());
-                            if let Some(reason) = oversize_reason(f) {
+                            if let Some(reason) = preflight_skip_reason(f).or_else(|| oversize_reason(f)) {
                                 slots.lock().unwrap()[wi] = Some((
                                     serde_json::json!({
                                         "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
@@ -1854,6 +1869,22 @@ mod cli_tests {
         let full = dir.join("full.bin");
         std::fs::write(&full, b"data").unwrap();
         assert!(file_stable(&full));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_skip_names_temp_and_empty() {
+        let dir = std::env::temp_dir().join(format!("photodrop-preflight-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let ok = dir.join("a.jpg");
+        std::fs::write(&ok, b"x").unwrap();
+        assert_eq!(preflight_skip_reason(&ok), None);
+        let cr = dir.join("photo.jpg.crdownload");
+        std::fs::write(&cr, b"x").unwrap();
+        assert!(preflight_skip_reason(&cr).unwrap().contains("unfinished download"));
+        let empty = dir.join("empty.jpg");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(preflight_skip_reason(&empty).unwrap().contains("0 bytes"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

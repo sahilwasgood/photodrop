@@ -918,6 +918,12 @@ fn curl_req(
                 "data-binary = {}\n",
                 curl_quote(&format!("@{}", p.to_string_lossy()))
             ));
+            // Stall watchdog: abort a PUT that makes no progress (below
+            // 1 KiB/s for 30 s) instead of hanging forever; the caller's
+            // same-session retry then decides what happens next. Slow but
+            // progressing transfers are unaffected (no max-time on PUTs).
+            cfg.push_str("speed-limit = 1024\n");
+            cfg.push_str("speed-time = 30\n");
         }
         None => {}
     }

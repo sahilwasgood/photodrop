@@ -57,7 +57,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Folder watching in photodrop (`watch` command, poll-based sweeps sharing the resume state DB)
 - [x] Parallel uploads in photodrop (`upload -t/--threads`, shared rate bucket, ordered results)
 - [x] New-subfolder detection during live watch (GoogleUnlimited #13) — log line per new folder
-- [ ] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7)
+- [x] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7) — done: zero-byte + temp-suffix named skips in photodrop pre-flight
 - [x] Size-stability checks before uploading in watch (no torn files; two-probe size+mtime, zero-byte skipped)
 - [ ] Two-way rename/delete sync via local DB (gotohp #61) — opt-in only
 
@@ -94,7 +94,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 
 ### From communities (Reddit/XDA/DataHoarder pain, ranked by recurrence)
 - [x] Errors export + resume state (photodrop); per-file retry panel tracked under gphotos UI items
-- [ ] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode
+- [x] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode — done as curl speed-limit abort (1 KiB/s for 30 s) on upload PUTs, then existing same-session retry
 - [x] Hash cache by path+size+mtime so reruns don't re-hash everything (mtimeNs in state DB, hash fallback on drift)
 - [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
 - [ ] Tombstones for deleted duplicates in state DB (Immich #23897 lesson)
