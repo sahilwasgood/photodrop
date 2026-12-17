@@ -68,6 +68,7 @@ fn print_help() {
          \x20 --date-from-filename     media date from filename (e.g. IMG_20240709_182027.jpg)\n\
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
+         \x20 --check-only      full new/exists/unsupported report, uploads nothing\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
          \x20 --max-files <n>     stop after n files (0 = no cap)\n\
          \x20 --threads <n> | -t <n>  parallel uploads (default 1; rate-paced)\n\
@@ -315,6 +316,7 @@ struct UploadArgs {
     errors_file: String,
     max_files: usize,
     threads: usize,
+    check_only: bool,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -338,6 +340,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         errors_file: String::new(),
         max_files: 0,
         threads: 1,
+        check_only: false,
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -367,6 +370,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
+            "--check-only" => out.check_only = true,
             "--threads" | "-t" => {
                 let v = next(&mut i)?;
                 out.threads = v.parse().map_err(|_| format!("--threads needs a number, got {v}"))?;
@@ -726,6 +730,47 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     } else {
         vec![]
     };
+    if opts.check_only {
+        // Report only: state cache first, then a read-only remote hash-check
+        // per unknown file. Oversize files are named, never uploaded here.
+        let mut cache2: Option<(String, i64)> = None;
+        let (mut new_files, mut existing, mut unsupported) = (vec![], vec![], vec![]);
+        for f in &files {
+            if let Some(reason) = oversize_reason(f) {
+                unsupported.push(serde_json::json!({"path": f.to_string_lossy(), "reason": reason}));
+                continue;
+            }
+            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+            let hit = if state_enabled {
+                uploader::state_lookup_path(&state, f, size, uploader::mtime_ns_of(f))
+                    .or_else(|| {
+                        uploader::sha1_file(f).ok().and_then(|sha| {
+                            uploader::state_lookup(&state, &uploader::sha1_hex(&sha), size)
+                        })
+                    })
+            } else {
+                None
+            };
+            let hit = match hit {
+                Some(k) => Some(k),
+                None => uploader::sha1_file(f)
+                    .ok()
+                    .map(|sha| check_duplicate(&cred, &mut cache2, &sha))
+                    .filter(|k| !k.is_empty()),
+            };
+            match hit {
+                Some(key) => existing.push(serde_json::json!({"path": f.to_string_lossy(), "mediaKey": key})),
+                None => new_files.push(serde_json::json!({"path": f.to_string_lossy()})),
+            }
+        }
+        println!("{}", serde_json::json!({
+            "total": files.len(),
+            "new": new_files,
+            "existing": existing,
+            "unsupported": unsupported,
+        }));
+        return ExitCode::SUCCESS;
+    }
     let classified = if opts.pair_live_photos {
         livephoto::classify(&files, opts.ignore_metadata, !opts.upload_incomplete)
     } else {

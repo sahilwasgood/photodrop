@@ -14,11 +14,11 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Retry-After-aware commit retries; `TokenEncrypted`/challenge errors explained
 - [x] Pause/resume + persistent staged queue in gphotos (gotohp #58/#26)
 - [x] In-app upload progress (top-bar "Uploading n/total" during batches)
-- [ ] Global rate bucket ≤480 RPC/min with cooperative pause-all on 429
-- [ ] Verify-after-commit (re-query by mediaKey before marking done/deleting local)
-- [ ] `--check-only` full report (new/exists/failed counts without uploading)
+- [x] Global rate bucket ≤480 RPC/min with cooperative pause-all on 429 — done: 400/min shared bucket
+- [x] Verify-after-commit (re-query by mediaKey before marking done/deleting local) — done: hash-check must return committed key
+- [x] `--check-only` full report (new/exists/failed counts without uploading) — done: new/exists/unsupported report
 - [ ] Chunked/resumable PUT if server session supports range queries (currently whole-file)
-- [ ] `--workers N` with central rate bucket (default sequential remains)
+- [x] `--workers N` with central rate bucket (default sequential remains) — done as -t/--threads
 - [ ] Quality-aware force: offer replace when server copy is Storage Saver (gotohp #26)
 
 ## Albums & organization
@@ -39,8 +39,8 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Top-bar Upload button; drag-and-drop staging with review popup
 - [x] Welcome flow (3 steps) landing straight in library; Uploads-first Settings
 - [x] Platform-standard button/target sizes (44pt-class)
-- [ ] Visible backup/upload status pill with Photos vocabulary (Preparing/Backing up/Done/Paused)
-- [ ] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive pattern)
+- [x] Visible backup/upload status pill with Photos vocabulary (Preparing/Backing up/Done/Paused) — done in gphotos top bar
+- [x] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive pattern) — done (see round-2 list)
 - [ ] Empty-library state with one-click upload (partially: text state exists)
 - [ ] Dismissible error panel with counts (never modal-blocking) — gotohp #120
 - [ ] Preview-before-upload list with will-upload/already-there/unsupported marks — gotohp #73
