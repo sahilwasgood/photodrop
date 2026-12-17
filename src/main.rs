@@ -1804,8 +1804,25 @@ fn watch_cmd(args: &[String]) -> ExitCode {
         let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
         let entries = uploader::load_state_at(&uploader::state_path());
         let fresh = new_files(&files, &entries);
+        // Same account-safety gates as `upload`: daily cap + power.
+        let gated = if opts.daily_cap > 0 && uploader::uploaded_today(&entries) >= opts.daily_cap {
+            eprintln!("watch: daily cap reached ({} today) — skipping this sweep's uploads", opts.daily_cap);
+            true
+        } else if opts.require_charging || opts.min_battery > 0 {
+            match power_supply_state() {
+                Some((ac, batt)) if (opts.require_charging && !ac) || (opts.min_battery > 0 && batt.map(|b| b < opts.min_battery).unwrap_or(false)) => {
+                    eprintln!("watch: power gate closed (ac={ac}, battery={batt:?}) — skipping this sweep");
+                    true
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
         if fresh.is_empty() {
             eprintln!("watch: no new files among {}", files.len());
+        } else if gated {
+            eprintln!("watch: {} new file(s) held back by the gates above", fresh.len());
         } else {
             eprintln!("watch: uploading {} new file(s)", fresh.len());
             let (ok, out) = uploader::upload_files_native(&fresh, mode, &opts.account, opts.threads);
