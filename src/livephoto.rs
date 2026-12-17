@@ -4,8 +4,7 @@
 
 use crate::uploader::{hash_check_key, upload_component_raw, Credential};
 use std::fs::File;
-use std::io::Read;
-use std::os::unix::fs::FileExt;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const MAX_PHOTO_SCAN: u64 = 64 << 20;
@@ -15,17 +14,30 @@ const MAX_DEPTH: u32 = 32;
 // ---------- generic byte helpers ----------
 
 fn read_at(file: &File, offset: u64, buf: &mut [u8]) -> Result<(), String> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        let n = file
-            .read_at(&mut buf[filled..], offset + filled as u64)
-            .map_err(|e| format!("read metadata: {e}"))?;
-        if n == 0 {
-            return Err("unexpected EOF in metadata".into());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = file
+                .read_at(&mut buf[filled..], offset + filled as u64)
+                .map_err(|e| format!("read metadata: {e}"))?;
+            if n == 0 {
+                return Err("unexpected EOF in metadata".into());
+            }
+            filled += n;
         }
-        filled += n;
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        let mut f = file
+            .try_clone()
+            .map_err(|e| format!("read metadata: {e}"))?;
+        f.seek(SeekFrom::Start(offset))
+            .map_err(|e| format!("read metadata: {e}"))?;
+        f.read_exact(buf).map_err(|e| format!("read metadata: {e}"))
+    }
 }
 
 fn read_range(path: &Path, start: u64, len: usize) -> Result<Vec<u8>, String> {
