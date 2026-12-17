@@ -1640,7 +1640,7 @@ fn doctor_cmd() -> ExitCode {
         }
     }
     let entries = uploader::load_state_at(&uploader::state_path());
-    report("resume state", true, &format!("{} uploaded file(s) remembered", entries.len()));
+    report("resume state", true, &format!("{} uploaded file(s) remembered ({} today)", entries.len(), uploader::uploaded_today(&entries)));
     // Config dir must be writable for credentials + resume state.
     let cfg_dir = uploader::photodrop_config_dir();
     let probe = cfg_dir.join(".doctor-write-probe");
