@@ -51,7 +51,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Resume prompt Ask/Never/Always setting (VLC lesson) instead of silent resume
 - [x] Seek-bar hover timestamp tooltip (mpv lesson); wheel seek ±10s over bar — already in player (uosc port)
 - [x] Double-click fullscreen; space/k play-pause discoverability in help card — already in player + help card
-- [ ] Playback settings section (auto-hide timing never/auto/always, seek steps)
+- [x] Playback settings section (auto-hide timing never/auto/always, seek steps) — already a Settings card (hide timing, seek step, slideshow)
 
 ## Automation (watcher)
 - [x] Folder watching in photodrop (`watch` command, poll-based sweeps sharing the resume state DB)
@@ -71,8 +71,8 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] gphotos macOS .app / Windows installer when signing story exists
 
 ## Discovery & metadata
-- [ ] Local index search improvements (size/date/type facets already partly there)
-- [ ] Duplicate review page (exact-hash groups first; perceptual = report-only, never auto-delete)
+- [x] Local index search improvements (size/date/type facets already partly there) — done: file: terms, size: facet, type/date filters, jump-to-date
+- [x] Duplicate review page (exact-hash groups first; perceptual = report-only, never auto-delete) — done: name+clone groups, dHash perceptual groups (cached thumbs), all manual review
 - [ ] Deleted-duplicate tombstones in state DB (Immich #23897 lesson)
 - [ ] Places/things already via Google endpoint; face groups remain blocked (no web RPC)
 
