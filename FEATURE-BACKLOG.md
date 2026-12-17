@@ -147,7 +147,7 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 - [x] `photodrop organize` — sort a folder into `YYYY/MM` by sidecar > filename-date > mtime (kazexor FolderOrganizer/UniversalMetadata)
 - [x] Edit-clone sweeper in dupes view: normalize ` (1)`, `~2`, ` copy` suffixes (kazexor StorageHygiene) — done
 - [x] Info-panel color palette (6-color median-cut analog) from the item thumbnail (kazexor QrAndPalette) — done
-- [ ] Photos Wrapped stats page from local scan (per-year/month counts, busiest day) (kazexor Wrapped + loki LibraryReports)
+- [x] Photos Wrapped stats page from local scan (per-year/month counts, busiest day) (kazexor Wrapped + loki LibraryReports) — done (storage window)
 - [ ] Clean download/share: download with EXIF/GPS stripped (JPEG segment filter) (kazexor CleanShare + loki Clean shares)
 - [ ] Burst sharpest-shot picker (Laplacian variance over burst thumbs) (kazexor Wave24)
 - [ ] Motion Photo embedded-video playback in viewer (kazexor MotionPhotoEngine; Samsung/Google XMP trailer)
