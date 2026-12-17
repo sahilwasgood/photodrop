@@ -12,7 +12,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Resume state DB (path+size+SHA-1 → mediaKey): reruns skip finished files locally
 - [x] `--errors-file` for retry lists; `--dry-run`; `duplicates`/`check` remote probe
 - [x] Retry-After-aware commit retries; `TokenEncrypted`/challenge errors explained
-- [ ] Pause/resume mid-batch with persistent queue (gotohp #58/#26, PR #133 territory)
+- [x] Pause/resume + persistent staged queue in gphotos (gotohp #58/#26)
 - [ ] Global rate bucket ≤480 RPC/min with cooperative pause-all on 429
 - [ ] Verify-after-commit (re-query by mediaKey before marking done/deleting local)
 - [ ] `--check-only` full report (new/exists/failed counts without uploading)
@@ -53,7 +53,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Playback settings section (auto-hide timing never/auto/always, seek steps)
 
 ## Automation (watcher)
-- [ ] Folder watching in photodrop (`watch` command) sharing the resume state DB
+- [x] Folder watching in photodrop (`watch` command, poll-based sweeps sharing the resume state DB)
 - [ ] New-subfolder detection during live watch (GoogleUnlimited #13)
 - [ ] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7)
 - [ ] Size-stability + lock checks before uploading (no torn files)
@@ -91,7 +91,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Editable auto-tags with remove (OneDrive info-pane pattern) — if tag RPC ever lands
 
 ### From communities (Reddit/XDA/DataHoarder pain, ranked by recurrence)
-- [ ] Persistent queue with per-file retry panel + errors export (partially done: --errors-file)
+- [x] Errors export + resume state (photodrop); per-file retry panel tracked under gphotos UI items
 - [ ] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode
 - [ ] Hash cache by path+size+mtime so reruns don't re-hash everything
 - [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
@@ -107,7 +107,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
 - [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
 - [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
-- [ ] Doctor/preflight command: credentials, quota, proxy-size probe, config validation in one pass
+- [x] Doctor/preflight command (curl, python3, credential, bearer, state checks)
 - [ ] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
 - [ ] Notify-only update check (24h cached, opt-out) — never silent self-update
 

@@ -1185,7 +1185,11 @@ fn watch_cmd(args: &[String]) -> ExitCode {
         }
     }
     let mode = if opts.quota { "quota" } else if opts.saver { "saver" } else { "free" };
+    let (watch_creds, watch_selected) = uploader::load_store();
+    let watch_cred = uploader::find_credential(&watch_creds, &opts.account, &watch_selected).cloned();
+    let mut last_uploaded: Vec<(PathBuf, String)> = Vec::new();
     loop {
+        last_uploaded = Vec::new();
         let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
         let entries = uploader::load_state_at(&uploader::state_path());
         let fresh = new_files(&files, &entries);
@@ -1216,10 +1220,20 @@ fn watch_cmd(args: &[String]) -> ExitCode {
                                         ts: 0,
                                     };
                                     uploader::record_state_at(&uploader::state_path(), &entry);
+                                    last_uploaded.push((PathBuf::from(path), key.to_string()));
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+        if !opts.album.is_empty() && !last_uploaded.is_empty() {
+            if let Some(cred) = &watch_cred {
+                let mut cache2: Option<(String, i64)> = None;
+                match apply_album(cred, &mut cache2, "Pixel XL", &opts.album, &last_uploaded) {
+                    Ok(note) => println!("{{\"album\":{note}}}"),
+                    Err(e) => eprintln!("watch: album step failed: {e}"),
                 }
             }
         }
