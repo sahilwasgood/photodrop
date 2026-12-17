@@ -109,7 +109,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
 - [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
 - [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
-- [x] Doctor/preflight command (curl, python3, credential, bearer, state checks)
+- [x] Doctor/preflight command (curl, python3, credential, bearer, state, config-dir writability, endpoint reachability checks)
 - [x] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
 - [ ] Notify-only update check (24h cached, opt-out) — never silent self-update
 

@@ -1217,6 +1217,20 @@ fn doctor_cmd() -> ExitCode {
     }
     let entries = uploader::load_state_at(&uploader::state_path());
     report("resume state", true, &format!("{} uploaded file(s) remembered", entries.len()));
+    // Config dir must be writable for credentials + resume state.
+    let cfg_dir = uploader::photodrop_config_dir();
+    let probe = cfg_dir.join(".doctor-write-probe");
+    let writable = std::fs::create_dir_all(&cfg_dir).is_ok()
+        && std::fs::write(&probe, b"ok").is_ok()
+        && std::fs::remove_file(&probe).is_ok();
+    report("config dir", writable, &cfg_dir.to_string_lossy());
+    // Upload endpoint reachability (TCP only; no bytes sent, no auth used).
+    let dns_ok = std::net::TcpStream::connect(("photos.googleapis.com", 443)).is_ok();
+    report(
+        "upload endpoint",
+        dns_ok,
+        if dns_ok { "photos.googleapis.com:443 reachable" } else { "photos.googleapis.com:443 unreachable — check network/DNS" },
+    );
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
