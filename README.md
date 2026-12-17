@@ -87,6 +87,7 @@ photodrop upload --album "Goa 2026" a.jpg b.jpg
 photodrop upload --album AUTO photos/       # one album per folder
 photodrop upload -r --exclude @eaDir backups/
 photodrop upload --date-from-filename IMG_20240709_182027.jpg
+photodrop organize ~/Downloads/incoming   # sort into 2024/03/… by date (sidecar > filename > mtime)
 photodrop upload --dry-run a.jpg            # hash only, uploads nothing
 photodrop duplicates a.jpg                  # existing mediaKey or -
 photodrop duplicates --json a.jpg b.jpg     # machine-readable existing/new split
@@ -106,7 +107,7 @@ and return the existing mediaKey (`--force` uploads anyway).
 | Dedup | SHA-1 streaming hash + remote hash-check before any bytes move; `duplicates` reports existing mediaKeys. |
 | Albums | Create, add by key, AUTO per-folder, 500-item batches, 20k split naming. |
 | Live Photos | Metadata and filename pairing, blueprint commit, update-existing reconcile. |
-| Dates | `--date-from-filename` with gotohp's exact P1–P4 patterns (local timezone, noon default for date-only). |
+| Dates | `--date-from-filename` with gotohp's exact P1–P4 patterns (local timezone, noon default for date-only); Google Takeout sidecar JSON (`photoTakenTime`) wins when present. |
 | Safety | Retry-After-aware retries, encrypted-token and token-binding credentials fail with clear guidance, never silently. |
 
 ## Limitations (honest)

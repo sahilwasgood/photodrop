@@ -35,6 +35,7 @@ fn main() -> ExitCode {
         Some("verify") => verify_cmd(),
         Some("doctor") => doctor_cmd(),
         Some("watch") => watch_cmd(&args[1..]),
+        Some("organize") => organize_cmd(&args[1..]),
         Some("duplicates") | Some("check") => duplicates_cmd(&args[1..]),
         Some(other) => {
             eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
@@ -54,6 +55,7 @@ fn print_help() {
          \x20 photodrop duplicates <file|dir>...\n\
          \x20 photodrop doctor       check curl, credentials and bearer token\n\
          \x20 photodrop watch [options] <dir>...   upload new files as they appear (or --once)\n\
+         \x20 photodrop organize [--copy] [--dry-run] <file|dir>...  sort into YYYY/MM folders\n\
          \x20 photodrop version\n\
          \n\
          Upload options:\n\
@@ -636,6 +638,179 @@ fn epoch(y: i64, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> i64 {
     days_from_civil(y, mo, d) * 86400 + (h as i64) * 3600 + (mi as i64) * 60 + s as i64
 }
 
+// Google Takeout sidecar: `<file>.json` or `<file>.supplemental-metadata.json`
+// carrying photoTakenTime. Authoritative when present.
+fn sidecar_timestamp(path: &Path) -> Option<i64> {
+    for suffix in [".json", ".supplemental-metadata.json"] {
+        let side = PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
+        let Ok(text) = std::fs::read_to_string(&side) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let raw = v.get("photoTakenTime")?.get("timestamp")?;
+        let ts = raw
+            .as_str()
+            .and_then(|t| t.parse::<i64>().ok())
+            .or_else(|| raw.as_i64())
+            .or_else(|| raw.as_u64().map(|u| u as i64))?;
+        if ts > 0 {
+            return Some(ts);
+        }
+    }
+    None
+}
+
+fn upload_timestamp(path: &Path, use_filename: bool) -> Option<i64> {
+    sidecar_timestamp(path).or_else(|| {
+        if use_filename {
+            date_from_filename(path)
+        } else {
+            None
+        }
+    })
+}
+
+// Date source precedence for organizing: sidecar > filename > mtime.
+fn media_date(path: &Path) -> (i64, &'static str) {
+    if let Some(ts) = sidecar_timestamp(path) {
+        return (ts, "sidecar");
+    }
+    if let Some(ts) = date_from_filename(path) {
+        return (ts, "filename");
+    }
+    let ts = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    (ts, "mtime")
+}
+
+fn local_ym(ts: i64) -> (i64, u32) {
+    if let Ok(out) = std::process::Command::new("date")
+        .args(["-d", &format!("@{ts}"), "+%Y %m"])
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let mut parts = text.split_whitespace();
+            if let (Some(y), Some(m)) = (parts.next(), parts.next()) {
+                if let (Ok(y), Ok(m)) = (y.parse::<i64>(), m.parse::<u32>()) {
+                    return (y, m);
+                }
+            }
+        }
+    }
+    let (y, m, _) = civil_from_days(ts.div_euclid(86400));
+    (y, m)
+}
+
+fn organize_dest(path: &Path, year: i64, month: u32) -> PathBuf {
+    let name = path.file_name().unwrap_or_default();
+    path.parent()
+        .unwrap_or(Path::new("."))
+        .join(format!("{year:04}"))
+        .join(format!("{month:02}"))
+        .join(name)
+}
+
+fn organize_cmd(args: &[String]) -> ExitCode {
+    let (mut copy, mut dry_run, mut recursive) = (false, false, false);
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--copy" => copy = true,
+            "--dry-run" => dry_run = true,
+            "-r" | "--recursive" => recursive = true,
+            other if other.starts_with('-') => {
+                eprintln!("organize: unknown option {other}");
+                return ExitCode::from(2);
+            }
+            other => paths.push(PathBuf::from(other)),
+        }
+    }
+    if paths.is_empty() {
+        eprintln!("usage: photodrop organize [--copy] [--dry-run] [-r] <file|dir>...");
+        return ExitCode::from(2);
+    }
+    let files = expand_inputs(&paths, recursive, "", true);
+    let mut taken: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let (mut moved, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+    for f in &files {
+        let (ts, source) = media_date(f);
+        if ts <= 0 {
+            skipped += 1;
+            println!("{}", serde_json::json!({"path": f.to_string_lossy(), "skipped": "no date"}));
+            continue;
+        }
+        let (y, m) = local_ym(ts);
+        let mut dest = organize_dest(f, y, m);
+        if *f == dest {
+            skipped += 1;
+            println!("{}", serde_json::json!({"path": f.to_string_lossy(), "skipped": "already organized", "dest": dest.to_string_lossy()}));
+            continue;
+        }
+        // Collision: stem (1).ext, stem (2).ext, ...
+        for n in 1.. {
+            if !dest.exists() && !taken.contains(&dest) {
+                break;
+            }
+            let stem = f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let (base, ext) = match stem.rfind('.') {
+                Some(i) => (stem[..i].to_string(), stem[i..].to_string()),
+                None => (stem.clone(), String::new()),
+            };
+            dest = organize_dest(f, y, m).with_file_name(format!("{base} ({n}){ext}"));
+        }
+        taken.insert(dest.clone());
+        println!("{}", serde_json::json!({
+            "path": f.to_string_lossy(), "dest": dest.to_string_lossy(),
+            "dateSource": source, "dryRun": dry_run, "copy": copy,
+        }));
+        if dry_run {
+            continue;
+        }
+        let res = if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).and_then(|()| {
+                if copy {
+                    std::fs::copy(f, &dest).map(|_| ())
+                } else {
+                    std::fs::rename(f, &dest).or_else(|_| {
+                        std::fs::copy(f, &dest).and_then(|_| std::fs::remove_file(f))
+                    })
+                }
+            })
+        } else {
+            Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent"))
+        };
+        match res {
+            Ok(()) => {
+                moved += 1;
+                // Takeout sidecars travel with their media file.
+                for suffix in [".json", ".supplemental-metadata.json"] {
+                    let side = PathBuf::from(format!("{}{suffix}", f.to_string_lossy()));
+                    if side.is_file() {
+                        let dest_side = PathBuf::from(format!("{}{suffix}", dest.to_string_lossy()));
+                        if !dest_side.exists() {
+                            if copy {
+                                let _ = std::fs::copy(&side, &dest_side);
+                            } else {
+                                let _ = std::fs::rename(&side, &dest_side)
+                                    .or_else(|_| std::fs::copy(&side, &dest_side).and_then(|_| std::fs::remove_file(&side)));
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("organize: {} -> {}: {e}", f.to_string_lossy(), dest.to_string_lossy());
+            }
+        }
+    }
+    eprintln!("organize: {moved} moved/copied, {skipped} skipped, {failed} failed ({} file(s))", files.len());
+    if failed > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
 fn upload_cmd(args: &[String]) -> ExitCode {
     let opts = match parse_upload_args(args) {
         Ok(o) => o,
@@ -821,11 +996,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                 ));
                                 continue;
                             }
-                            let ts_override = if opts.date_from_filename {
-                                date_from_filename(f)
-                            } else {
-                                None
-                            };
+                            let ts_override = upload_timestamp(f, opts.date_from_filename);
                             let up_opts = UploadOpts {
                                 force: opts.force,
                                 timestamp_override: ts_override,
@@ -906,11 +1077,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                 delete: opts.delete,
                                 saver: opts.saver,
                                 quota: opts.quota,
-                                timestamp_override: if opts.date_from_filename {
-                                    date_from_filename(photo)
-                                } else {
-                                    None
-                                },
+                                timestamp_override: upload_timestamp(photo, opts.date_from_filename),
                             };
                             limiter.acquire(6);
                             match livephoto::upload_pair(cred, &mut cache, photo, video, &pair_opts) {
@@ -1580,6 +1747,28 @@ mod cli_tests {
         assert!(!version_newer("v0.1.0", "0.1.0"));
         assert!(!version_newer("0.1", "0.1.0"));
         assert!(!version_newer("v0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn sidecar_timestamp_and_precedence() {
+        let dir = std::env::temp_dir().join(format!("photodrop-sidecar-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let media = dir.join("IMG_20200101_120000.jpg");
+        std::fs::write(&media, b"x").unwrap();
+        // no sidecar yet: filename date applies only when requested
+        assert!(upload_timestamp(&media, false).is_none());
+        let from_name = upload_timestamp(&media, true).expect("filename pattern P1");
+        let side = PathBuf::from(format!("{}.json", media.to_string_lossy()));
+        std::fs::write(&side, r#"{"photoTakenTime":{"timestamp":"1000000000"}}"#).unwrap();
+        assert_eq!(sidecar_timestamp(&media), Some(1_000_000_000));
+        assert_eq!(upload_timestamp(&media, true), Some(1_000_000_000)); // sidecar wins
+        assert_eq!(media_date(&media), (1_000_000_000, "sidecar"));
+        assert_ne!(from_name, 1_000_000_000);
+        assert_eq!(
+            organize_dest(&media, 2024, 3),
+            dir.join("2024").join("03").join("IMG_20200101_120000.jpg")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
