@@ -89,6 +89,8 @@ photodrop upload -r --exclude @eaDir backups/
 photodrop upload --date-from-filename IMG_20240709_182027.jpg
 photodrop upload --dry-run a.jpg            # hash only, uploads nothing
 photodrop duplicates a.jpg                  # existing mediaKey or -
+photodrop duplicates --json a.jpg b.jpg     # machine-readable existing/new split
+photodrop upload -t 4 holiday/              # 4 parallel uploads (rate-paced)
 photodrop upload --pair-live-photos IMG_0001.heic IMG_0001.mov
 ```
 
@@ -114,8 +116,9 @@ and return the existing mediaKey (`--force` uploads anyway).
   secondary account, never your main one, and don't upload everything at once.
 - Credentials carrying token-binding (`token_binding_alias`, from ADB imports)
   are unsupported; fresh credentials from `creds add` don't have one.
-- Sequential uploads only (one file at a time); correctness over concurrency.
-  Google rate-limits commit RPCs (~480/min/user), so bursts are throttled by design.
+- Default is one upload at a time; `-t/--threads` parallelizes within a
+  single rate bucket. Google rate-limits commit RPCs (~480/min/user), so
+  bursts are throttled by design to stay well under that ceiling.
 - The protocol is Google's private mobile API. Constants (endpoint IDs,
   device profiles, cert fingerprints) can drift; they are pinned to upstream
   gotohp and noted in `src/uploader.rs` for re-sync.

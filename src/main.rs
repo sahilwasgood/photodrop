@@ -70,6 +70,7 @@ fn print_help() {
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
          \x20 --max-files <n>     stop after n files (0 = no cap)\n\
+         \x20 --threads <n> | -t <n>  parallel uploads (default 1; rate-paced)\n\
          \x20 -                  read file paths from stdin (one per line) in upload\n\
          \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\n\
          \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\
@@ -313,6 +314,7 @@ struct UploadArgs {
     dry_run: bool,
     errors_file: String,
     max_files: usize,
+    threads: usize,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -335,6 +337,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         dry_run: false,
         errors_file: String::new(),
         max_files: 0,
+        threads: 1,
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -364,6 +367,13 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
+            "--threads" | "-t" => {
+                let v = next(&mut i)?;
+                out.threads = v.parse().map_err(|_| format!("--threads needs a number, got {v}"))?;
+                if out.threads == 0 {
+                    return Err("--threads must be at least 1".into());
+                }
+            }
             "--max-files" => {
                 let v = next(&mut i)?;
                 out.max_files = v.parse().map_err(|_| format!("--max-files needs a number, got {v}"))?;
@@ -711,138 +721,179 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     };
     let warnings = classified.warnings;
     let total_work = classified.work.len();
-    for (wi, work) in classified.work.iter().enumerate() {
-        match work {
-            livephoto::Work::Single(f) => {
-                eprintln!("[{}/{}] {}", wi + 1, total_work, f.to_string_lossy());
-                let ts_override = if opts.date_from_filename {
-                    date_from_filename(f)
-                } else {
-                    None
-                };
-                let up_opts = UploadOpts {
-                    force: opts.force,
-                    timestamp_override: ts_override,
-                };
-                // Resume state: identical content already uploaded in an
-                // earlier run is skipped without any network call.
-                let (file_sha, state_hit) = if state_enabled {
-                    match uploader::sha1_file(f) {
-                        Ok(sha) => {
-                            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
-                            let hit = uploader::state_lookup(&state, &uploader::sha1_hex(&sha), size);
-                            (Some(sha), hit)
-                        }
-                        Err(_) => (None, None),
+    // Scoped worker pool: `threads` workers claim work items by index.
+    // Results land in per-index slots, so output order matches input order
+    // regardless of completion order; state recording + counts happen on
+    // the main thread after the join. Each worker owns a bearer cache.
+    type Slot = (serde_json::Value, Option<(PathBuf, String)>, Option<uploader::StateEntry>, u8);
+    let limiter = std::sync::Arc::new(uploader::RateLimiter::new());
+    let slots: std::sync::Mutex<Vec<Option<Slot>>> =
+        std::sync::Mutex::new((0..total_work).map(|_| None).collect());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = opts.threads.max(1).min(total_work.max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let cred = &cred;
+            let limiter = &limiter;
+            let slots = &slots;
+            let next = &next;
+            let state_ref = &state;
+            let work_ref = &classified.work;
+            scope.spawn(move || {
+                let mut cache: Option<(String, i64)> = None;
+                loop {
+                    let wi = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if wi >= total_work {
+                        break;
                     }
-                } else {
-                    (None, None)
-                };
-                let outcome_res = if let Some(key) = state_hit {
-                    Ok(uploader::UploadOutcome { media_key: key, existing: true })
-                } else {
-                    uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts)
-                };
-                match outcome_res {
-                    Ok(outcome) if outcome.existing => {
-                        skipped += 1;
-                        succeeded_keys.push((f.clone(), outcome.media_key.clone()));
-                        if state_enabled {
-                            if let Some(sha) = file_sha {
-                                let entry = uploader::StateEntry {
+                    let slot: Slot = match &work_ref[wi] {
+                        livephoto::Work::Single(f) => {
+                            eprintln!("[{}/{}] {}", wi + 1, total_work, f.to_string_lossy());
+                            let ts_override = if opts.date_from_filename {
+                                date_from_filename(f)
+                            } else {
+                                None
+                            };
+                            let up_opts = UploadOpts {
+                                force: opts.force,
+                                timestamp_override: ts_override,
+                            };
+                            // Resume state: identical content already uploaded
+                            // in an earlier run is skipped without any network.
+                            let (file_sha, state_hit) = if state_enabled {
+                                match uploader::sha1_file(f) {
+                                    Ok(sha) => {
+                                        let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                                        let hit = uploader::state_lookup(state_ref, &uploader::sha1_hex(&sha), size);
+                                        (Some(sha), hit)
+                                    }
+                                    Err(_) => (None, None),
+                                }
+                            } else {
+                                (None, None)
+                            };
+                            let entry = |key: &str| {
+                                file_sha.map(|sha| uploader::StateEntry {
                                     path: f.to_string_lossy().into_owned(),
                                     size: std::fs::metadata(f).map(|m| m.len()).unwrap_or(0),
                                     sha1: uploader::sha1_hex(&sha),
-                                    media_key: outcome.media_key.clone(),
+                                    media_key: key.to_string(),
                                     ts: 0,
-                                };
-                                uploader::record_state_at(&state_file, &entry);
-                                state.retain(|e| e.sha1 != entry.sha1);
-                                state.push(entry);
+                                })
+                            };
+                            let outcome_res = if let Some(key) = state_hit {
+                                Ok(uploader::UploadOutcome { media_key: key, existing: true })
+                            } else {
+                                limiter.acquire(3);
+                                uploader::upload_one(cred, &mut cache, f, quality, model, &up_opts)
+                            };
+                            match outcome_res {
+                                Ok(outcome) if outcome.existing => (
+                                    serde_json::json!({
+                                        "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                                        "success": false, "skipped": true, "mediaKey": outcome.media_key,
+                                    }),
+                                    Some((f.clone(), outcome.media_key.clone())),
+                                    if state_enabled { entry(&outcome.media_key) } else { None },
+                                    1,
+                                ),
+                                Ok(outcome) => {
+                                    if opts.delete {
+                                        let _ = std::fs::remove_file(f);
+                                    }
+                                    (
+                                        serde_json::json!({
+                                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                                            "success": true, "mediaKey": outcome.media_key,
+                                        }),
+                                        Some((f.clone(), outcome.media_key.clone())),
+                                        if state_enabled { entry(&outcome.media_key) } else { None },
+                                        0,
+                                    )
+                                }
+                                Err(e) => (
+                                    serde_json::json!({
+                                        "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
+                                        "success": false, "error": e,
+                                    }),
+                                    None,
+                                    None,
+                                    2,
+                                ),
                             }
                         }
-                        results.push(serde_json::json!({
-                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                            "success": false, "skipped": true, "mediaKey": outcome.media_key,
-                        }));
-                    }
-                    Ok(outcome) => {
-                        succeeded += 1;
-                        succeeded_keys.push((f.clone(), outcome.media_key.clone()));
-                        if state_enabled {
-                            if let Some(sha) = file_sha {
-                                let entry = uploader::StateEntry {
-                                    path: f.to_string_lossy().into_owned(),
-                                    size: std::fs::metadata(f).map(|m| m.len()).unwrap_or(0),
-                                    sha1: uploader::sha1_hex(&sha),
-                                    media_key: outcome.media_key.clone(),
-                                    ts: 0,
-                                };
-                                uploader::record_state_at(&state_file, &entry);
-                                state.retain(|e| e.sha1 != entry.sha1);
-                                state.push(entry);
+                        livephoto::Work::Pair { photo, video } => {
+                            eprintln!("[{}/{}] pair: {} + {}", wi + 1, total_work, photo.to_string_lossy(), video.to_string_lossy());
+                            let pair_opts = livephoto::PairOpts {
+                                update_existing: opts.update_existing,
+                                delete: opts.delete,
+                                saver: opts.saver,
+                                quota: opts.quota,
+                                timestamp_override: if opts.date_from_filename {
+                                    date_from_filename(photo)
+                                } else {
+                                    None
+                                },
+                            };
+                            limiter.acquire(6);
+                            match livephoto::upload_pair(cred, &mut cache, photo, video, &pair_opts) {
+                                Ok(livephoto::PairOutcome::Created(key)) => (
+                                    serde_json::json!({
+                                        "path": photo.to_string_lossy(),
+                                        "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                                        "success": true, "mediaKey": key.clone(),
+                                    }),
+                                    Some((photo.clone(), key)),
+                                    None,
+                                    0,
+                                ),
+                                Ok(livephoto::PairOutcome::SkippedExisting(key)) => (
+                                    serde_json::json!({
+                                        "path": photo.to_string_lossy(),
+                                        "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                                        "success": false, "skipped": true, "mediaKey": key.clone(),
+                                    }),
+                                    Some((photo.clone(), key)),
+                                    None,
+                                    1,
+                                ),
+                                Err(e) => (
+                                    serde_json::json!({
+                                        "path": photo.to_string_lossy(),
+                                        "paths": [photo.to_string_lossy(), video.to_string_lossy()],
+                                        "success": false, "error": e,
+                                    }),
+                                    None,
+                                    None,
+                                    2,
+                                ),
                             }
                         }
-                        results.push(serde_json::json!({
-                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                            "success": true, "mediaKey": outcome.media_key,
-                        }));
-                        if opts.delete {
-                            let _ = std::fs::remove_file(f);
-                        }
-                    }
-                    Err(e) => {
-                        failed += 1;
-                        results.push(serde_json::json!({
-                            "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
-                            "success": false, "error": e,
-                        }));
-                    }
+                    };
+                    slots.lock().unwrap()[wi] = Some(slot);
                 }
-            }
-            livephoto::Work::Pair { photo, video } => {
-                eprintln!("[{}/{}] pair: {} + {}", wi + 1, total_work, photo.to_string_lossy(), video.to_string_lossy());
-                let pair_opts = livephoto::PairOpts {
-                    update_existing: opts.update_existing,
-                    delete: opts.delete,
-                    saver: opts.saver,
-                    quota: opts.quota,
-                    timestamp_override: if opts.date_from_filename {
-                        date_from_filename(photo)
-                    } else {
-                        None
-                    },
-                };
-                match livephoto::upload_pair(&cred, &mut cache, photo, video, &pair_opts) {
-                    Ok(livephoto::PairOutcome::Created(key)) => {
-                        succeeded += 1;
-                        succeeded_keys.push((photo.clone(), key.clone()));
-                        results.push(serde_json::json!({
-                            "path": photo.to_string_lossy(),
-                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
-                            "success": true, "mediaKey": key,
-                        }));
-                    }
-                    Ok(livephoto::PairOutcome::SkippedExisting(key)) => {
-                        skipped += 1;
-                        succeeded_keys.push((photo.clone(), key.clone()));
-                        results.push(serde_json::json!({
-                            "path": photo.to_string_lossy(),
-                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
-                            "success": false, "skipped": true, "mediaKey": key,
-                        }));
-                    }
-                    Err(e) => {
-                        failed += 1;
-                        results.push(serde_json::json!({
-                            "path": photo.to_string_lossy(),
-                            "paths": [photo.to_string_lossy(), video.to_string_lossy()],
-                            "success": false, "error": e,
-                        }));
-                    }
-                }
+            });
+        }
+    });
+    let slots = slots.into_inner().unwrap();
+    for slot in slots.into_iter().flatten() {
+        let (value, key, entry, kind) = slot;
+        match kind {
+            0 => succeeded += 1,
+            1 => skipped += 1,
+            _ => failed += 1,
+        }
+        if let Some(k) = key {
+            succeeded_keys.push(k);
+        }
+        if state_enabled {
+            if let Some(entry) = entry {
+                uploader::record_state_at(&state_file, &entry);
+                state.retain(|e| e.sha1 != entry.sha1);
+                state.push(entry);
             }
         }
+        results.push(value);
     }
 
     let mut album_note: Option<serde_json::Value> = None;
@@ -963,6 +1014,7 @@ fn create_album_chunked(
 }
 
 fn duplicates_cmd(args: &[String]) -> ExitCode {
+    let json_mode = args.iter().any(|a| a == "--json");
     let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
     if paths.is_empty() {
         eprintln!("usage: photodrop duplicates <file|dir>...");
@@ -976,6 +1028,7 @@ fn duplicates_cmd(args: &[String]) -> ExitCode {
     };
     let mut cache: Option<(String, i64)> = None;
     let (mut existing, mut new_count) = (0usize, 0usize);
+    let mut rows: Vec<(PathBuf, String)> = Vec::new();
     for f in &files {
         let Ok(sha) = uploader::sha1_file(f) else { continue };
         let key = check_duplicate(&cred, &mut cache, &sha);
@@ -984,7 +1037,13 @@ fn duplicates_cmd(args: &[String]) -> ExitCode {
         } else {
             existing += 1;
         }
-        println!("{}\t{}", f.to_string_lossy(), if key.is_empty() { "-" } else { &key });
+        if !json_mode {
+            println!("{}\t{}", f.to_string_lossy(), if key.is_empty() { "-" } else { &key });
+        }
+        rows.push((f.clone(), key));
+    }
+    if json_mode {
+        println!("{}", duplicates_json(&rows));
     }
     eprintln!("{existing} already uploaded, {new_count} new");
     ExitCode::SUCCESS
@@ -1197,7 +1256,7 @@ fn watch_cmd(args: &[String]) -> ExitCode {
             eprintln!("watch: no new files among {}", files.len());
         } else {
             eprintln!("watch: uploading {} new file(s)", fresh.len());
-            let (ok, out) = uploader::upload_files_native(&fresh, mode, &opts.account);
+            let (ok, out) = uploader::upload_files_native(&fresh, mode, &opts.account, opts.threads);
             println!("{out}");
             if !ok {
                 eprintln!("watch: some uploads failed this sweep (will retry next sweep)");
@@ -1244,6 +1303,26 @@ fn watch_cmd(args: &[String]) -> ExitCode {
     }
 }
 
+fn duplicates_json(rows: &[(PathBuf, String)]) -> String {
+    let existing: Vec<serde_json::Value> = rows
+        .iter()
+        .filter(|(_, k)| !k.is_empty())
+        .map(|(p, k)| serde_json::json!({"path": p.to_string_lossy(), "mediaKey": k}))
+        .collect();
+    let new_files: Vec<serde_json::Value> = rows
+        .iter()
+        .filter(|(_, k)| k.is_empty())
+        .map(|(p, _)| serde_json::json!({"path": p.to_string_lossy()}))
+        .collect();
+    serde_json::json!({
+        "existing": existing,
+        "new": new_files,
+        "existingCount": existing.len(),
+        "newCount": new_files.len(),
+    })
+    .to_string()
+}
+
 fn parse_path_lines(text: &str) -> Vec<PathBuf> {
     text.lines()
         .map(|l| l.trim())
@@ -1255,6 +1334,29 @@ fn parse_path_lines(text: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn duplicates_json_splits_existing_and_new() {
+        let rows = vec![
+            (PathBuf::from("/a.jpg"), "KEY1".to_string()),
+            (PathBuf::from("/b.jpg"), String::new()),
+        ];
+        let v: serde_json::Value = serde_json::from_str(&duplicates_json(&rows)).unwrap();
+        assert_eq!(v["existingCount"], 1);
+        assert_eq!(v["newCount"], 1);
+        assert_eq!(v["existing"][0]["mediaKey"], "KEY1");
+        assert_eq!(v["new"][0]["path"], "/b.jpg");
+    }
+
+    #[test]
+    fn threads_flag_parses_and_rejects_zero() {
+        let args: Vec<String> = ["--threads", "4", "/x.jpg"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(parse_upload_args(&args).unwrap().threads, 4);
+        let args: Vec<String> = ["-t", "0", "/x.jpg"].iter().map(|s| s.to_string()).collect();
+        assert!(parse_upload_args(&args).is_err());
+        let args: Vec<String> = ["/x.jpg"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(parse_upload_args(&args).unwrap().threads, 1);
+    }
 
     #[test]
     fn parse_path_lines_skips_blanks_and_comments() {

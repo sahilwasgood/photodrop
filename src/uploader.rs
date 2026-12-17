@@ -1614,7 +1614,10 @@ pub fn state_lookup(entries: &[StateEntry], sha1: &str, size: u64) -> Option<Str
 pub const MAX_RPC_PER_MIN: usize = 400;
 
 pub struct RateLimiter {
-    stamps: std::collections::VecDeque<std::time::Instant>,
+    // Interior mutex so worker threads can share one bucket; the lock is
+    // held across the pacing sleep, which is exactly the serialization
+    // the bucket needs.
+    stamps: std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>,
 }
 
 fn rpc_would_block(count: usize, cost: usize) -> bool {
@@ -1626,21 +1629,21 @@ impl RateLimiter {
         RateLimiter { stamps: Default::default() }
     }
 
-    pub fn acquire(&mut self, cost: usize) {
+    pub fn acquire(&self, cost: usize) {
+        let mut stamps = self.stamps.lock().unwrap();
         loop {
             let cutoff = std::time::Instant::now() - Duration::from_secs(60);
-            while self.stamps.front().map(|t| *t <= cutoff).unwrap_or(false) {
-                self.stamps.pop_front();
+            while stamps.front().map(|t| *t <= cutoff).unwrap_or(false) {
+                stamps.pop_front();
             }
-            if !rpc_would_block(self.stamps.len(), cost) {
+            if !rpc_would_block(stamps.len(), cost) {
                 let now = std::time::Instant::now();
                 for _ in 0..cost.max(1) {
-                    self.stamps.push_back(now);
+                    stamps.push_back(now);
                 }
                 return;
             }
-            let wait = self
-                .stamps
+            let wait = stamps
                 .front()
                 .map(|t| (*t + Duration::from_secs(60)).saturating_duration_since(std::time::Instant::now()))
                 .unwrap_or(Duration::from_secs(1));
@@ -1649,7 +1652,7 @@ impl RateLimiter {
     }
 }
 
-pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (bool, String) {
+pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str, threads: usize) -> (bool, String) {
     let (creds, selected) = load_store();
     let Some(cred) = find_credential(&creds, account, &selected) else {
         let want = if account.is_empty() { "your selected account".to_string() } else { account.to_string() };
@@ -1668,29 +1671,54 @@ pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (boo
         "quota" => (3i64, "Pixel 8"),
         _ => (3i64, "Pixel XL"),
     };
-    let mut cache: Option<(String, i64)> = None;
-    let mut results = Vec::new();
+    let limiter = std::sync::Arc::new(RateLimiter::new());
+    let slots: std::sync::Mutex<Vec<Option<serde_json::Value>>> =
+        std::sync::Mutex::new(vec![None; files.len()]);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = threads.max(1).min(files.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let cred = &cred;
+            let limiter = &limiter;
+            let slots = &slots;
+            let next = &next;
+            scope.spawn(move || {
+                let mut cache: Option<(String, i64)> = None;
+                loop {
+                    let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if idx >= files.len() {
+                        break;
+                    }
+                    let f = &files[idx];
+                    limiter.acquire(3);
+                    let value = match upload_one(cred, &mut cache, f, quality, model, &UploadOpts { force: false, timestamp_override: None }) {
+                        Ok(outcome) => serde_json::json!({
+                            "path": f.to_string_lossy(), "success": true, "mediaKey": outcome.media_key,
+                        }),
+                        Err(e) => serde_json::json!({
+                            "path": f.to_string_lossy(), "success": false, "error": e,
+                        }),
+                    };
+                    slots.lock().unwrap()[idx] = Some(value);
+                }
+            });
+        }
+    });
     let mut succeeded = 0usize;
     let mut failed = 0usize;
-    let mut limiter = RateLimiter::new();
-    for f in files {
-        limiter.acquire(3);
-        match upload_one(&cred, &mut cache, f, quality, model, &UploadOpts { force: false, timestamp_override: None }) {
-            Ok(outcome) => {
-                let key = outcome.media_key;
+    let slots = slots.into_inner().unwrap();
+    let results: Vec<serde_json::Value> = slots
+        .into_iter()
+        .map(|v| {
+            let v = v.unwrap_or_else(|| serde_json::json!({"success": false, "error": "worker did not run"}));
+            if v.get("success").and_then(|x| x.as_bool()) == Some(true) {
                 succeeded += 1;
-                results.push(serde_json::json!({
-                    "path": f.to_string_lossy(), "success": true, "mediaKey": key,
-                }));
-            }
-            Err(e) => {
+            } else {
                 failed += 1;
-                results.push(serde_json::json!({
-                    "path": f.to_string_lossy(), "success": false, "error": e,
-                }));
             }
-        }
-    }
+            v
+        })
+        .collect();
     let summary = serde_json::json!({
         "total": files.len(), "succeeded": succeeded, "failed": failed, "skipped": 0,
         "results": results,

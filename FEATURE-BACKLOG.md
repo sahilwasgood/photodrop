@@ -55,6 +55,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 
 ## Automation (watcher)
 - [x] Folder watching in photodrop (`watch` command, poll-based sweeps sharing the resume state DB)
+- [x] Parallel uploads in photodrop (`upload -t/--threads`, shared rate bucket, ordered results)
 - [ ] New-subfolder detection during live watch (GoogleUnlimited #13)
 - [ ] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7)
 - [ ] Size-stability + lock checks before uploading (no torn files)
