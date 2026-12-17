@@ -123,6 +123,7 @@ and return the existing mediaKey (`--force` uploads anyway).
 - Default is one upload at a time; `-t/--threads` parallelizes within a
   single rate bucket. Google rate-limits commit RPCs (~480/min/user), so
   bursts are throttled by design to stay well under that ceiling.
+- Release binaries are unsigned: on Windows choose SmartScreen "More info → Run anyway"; on macOS right-click → Open once (Gatekeeper). Verify downloads against the published `.sha256` files.
 - The protocol is Google's private mobile API. Constants (endpoint IDs,
   device profiles, cert fingerprints) can drift; they are pinned to upstream
   gotohp and noted in `src/uploader.rs` for re-sync.

@@ -23,7 +23,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 
 ## Albums & organization
 - [x] Create album, add by key, AUTO per-folder, 500-batching, 20k split naming
-- [ ] Resolve album by existing name (fuzzy + confirm; never silent duplicate) — gotohp #110
+- [x] Resolve album by existing name (fuzzy + confirm; never silent duplicate) — gotohp #110 — done in gphotos (web album list); photodrop CLI documented limitation (no list RPC on mobile protocol)
 - [ ] Shared-album upload targets — gotohp #119
 - [ ] Archive-after-upload option — gotohp #71
 - [x] Album picker in gphotos upload popup (name/key/auto) — done (autocomplete picker + by-name resolve)
@@ -67,7 +67,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] aarch64 Linux/macOS artifacts (GoogleUnlimited #16) — release matrix + CI compile checks
 - [x] crates.io publish + cargo-binstall metadata (photodrop) — prepared: dry-run passes, binstall overrides added; actual publish needs the owner's crates.io token
 - [x] Homebrew formula prepared (Formula/photodrop.rb, release-asset URLs+digests); tap repo + Scoop bucket pending owner accounts
-- [ ] Unsigned-binary guidance banners (Gatekeeper/SmartScreen steps) in release notes
+- [x] Unsigned-binary guidance banners (Gatekeeper/SmartScreen steps) in release notes — done: READMEs + gphotos LIMITATIONS.md
 - [ ] gphotos macOS .app / Windows installer when signing story exists
 
 ## Discovery & metadata
@@ -108,7 +108,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Smart/conditional albums (saved filter albums)
 - [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
 - [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
-- [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
+- [x] EXIF orientation correctness pass — done: full-size viewer applies tag 0x0112 (no new crates)
 - [x] Doctor/preflight command (curl, python3, credential, bearer, state, config-dir writability, endpoint reachability checks)
 - [x] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
 - [x] Notify-only update check (24h cached, opt-out) — never silent self-update — done in photodrop doctor
