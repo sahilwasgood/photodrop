@@ -1853,10 +1853,19 @@ fn watch_cmd(args: &[String]) -> ExitCode {
             if !ok {
                 eprintln!("watch: some uploads failed this sweep (will retry next sweep)");
             }
-            // record successes into resume state
+            // record successes into resume state; collect failures for
+            // the errors file (watch appends sweep by sweep)
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&out) {
                 if let Some(results) = v.get("results").and_then(|r| r.as_array()) {
+                    let mut failed_paths: Vec<String> = Vec::new();
                     for r in results {
+                        if r.get("success").and_then(|x| x.as_bool()) != Some(true)
+                            && r.get("skipped").and_then(|x| x.as_bool()) != Some(true)
+                        {
+                            if let Some(p) = r.get("path").and_then(|x| x.as_str()) {
+                                failed_paths.push(p.to_string());
+                            }
+                        }
                         if r.get("success").and_then(|x| x.as_bool()) == Some(true) {
                             if let (Some(path), Some(key)) = (
                                 r.get("path").and_then(|x| x.as_str()),
@@ -1876,6 +1885,15 @@ fn watch_cmd(args: &[String]) -> ExitCode {
                                 }
                             }
                         }
+                    }
+                    if !opts.errors_file.is_empty() && !failed_paths.is_empty() {
+                        use std::io::Write;
+                        let body = format!("{}\n", failed_paths.join("\n"));
+                        let _ = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&opts.errors_file)
+                            .and_then(|mut f| f.write_all(body.as_bytes()));
                     }
                 }
             }
