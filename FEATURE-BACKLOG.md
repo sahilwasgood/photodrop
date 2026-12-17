@@ -32,7 +32,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Browser-cookie capture (`--from-browser`), ADB logcat import, manual paste
 - [x] Phone prompt/passkey QR guidance; browser auto-close on capture (gphotos)
 - [ ] Token-binding credential support (ADB-imported alias credentials)
-- [ ] Daily upload cap / ramp guardrails with clear warnings (account-safety UX)
+- [x] Daily upload cap / ramp guardrails with clear warnings (account-safety UX) — done: photodrop --daily-cap over resume-state timestamps
 - [x] Notify-only update check (24h cached, opt-out env) — no silent self-update — done in photodrop doctor
 
 ## Library UX (gphotos)
@@ -86,7 +86,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Upload source + quality + size in per-item Info panel (Photos provenance) — already in viewer Info
 - [x] Pre-flight limits surfacing (photo ≤200MB, video ≤10GB) with named skip reasons (OneDrive catalogue pattern); 200MP dimension check not done
 - [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
-- [ ] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI + app
+- [x] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI prints batch GB (free mode = 0 storage by design); remaining-quota needs a storage API photodrop lacks
 - [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists
 - [x] Keyboard grid navigation (arrows + Enter, focus ring) — gphotos photos page; screen-reader labels still open
 - [x] Date scrubber label over scrollbar while scrubbing the month rail (OneDrive) — rail hover tip already shows month/year/count

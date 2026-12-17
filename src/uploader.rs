@@ -976,7 +976,7 @@ fn header_get<'a>(resp: &'a HttpResp, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-fn now_secs() -> i64 {
+pub fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -1626,6 +1626,13 @@ pub fn state_lookup_path(entries: &[StateEntry], path: &Path, size: u64, mtime_n
         .map(|e| e.media_key.clone())
 }
 
+// Entries recorded today (UTC day boundary; legacy ts=0 rows never count).
+pub fn uploaded_today(entries: &[StateEntry]) -> usize {
+    let now = now_secs();
+    let day_start = now - now.rem_euclid(86400);
+    entries.iter().filter(|e| e.ts >= day_start).count()
+}
+
 pub fn state_lookup(entries: &[StateEntry], sha1: &str, size: u64) -> Option<String> {
     entries
         .iter()
@@ -1894,6 +1901,12 @@ mod state_tests {
         assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/a.jpg"), 42, 999), None);
         assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/a.jpg"), 42, 0), None);
         assert_eq!(state_lookup_path(&loaded, Path::new("/tmp/b.jpg"), 42, 12345), None);
+        // daily-cap counting: only today's rows count
+        let now = now_secs();
+        let today = StateEntry { path: "/t".into(), size: 1, sha1: "x".into(), media_key: "K".into(), ts: now, mtime_ns: 0 };
+        let old_row = StateEntry { path: "/o".into(), size: 1, sha1: "y".into(), media_key: "K".into(), ts: now - 90000, mtime_ns: 0 };
+        assert_eq!(uploaded_today(&[today, old_row]), 1);
+        assert_eq!(uploaded_today(&[]), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

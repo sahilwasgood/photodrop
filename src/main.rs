@@ -71,6 +71,7 @@ fn print_help() {
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
          \x20 --check-only      full new/exists/unsupported report, uploads nothing\n\
+         \x20 --daily-cap <n>   stop after n uploads today (0 = no cap; account-safety guard)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
          \x20 --max-files <n>     stop after n files (0 = no cap)\n\
          \x20 --threads <n> | -t <n>  parallel uploads (default 1; rate-paced)\n\
@@ -319,6 +320,7 @@ struct UploadArgs {
     max_files: usize,
     threads: usize,
     check_only: bool,
+    daily_cap: usize,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -343,6 +345,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         max_files: 0,
         threads: 1,
         check_only: false,
+        daily_cap: 0,
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -373,6 +376,10 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
             "--check-only" => out.check_only = true,
+            "--daily-cap" => {
+                let v = next(&mut i)?;
+                out.daily_cap = v.parse().map_err(|_| format!("--daily-cap needs a number, got {v}"))?;
+            }
             "--threads" | "-t" => {
                 let v = next(&mut i)?;
                 out.threads = v.parse().map_err(|_| format!("--threads needs a number, got {v}"))?;
@@ -946,6 +953,23 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         }));
         return ExitCode::SUCCESS;
     }
+    // Batch projection (always printed; free mode costs no storage by design).
+    {
+        let total_bytes: u64 = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum();
+        eprintln!("batch: {} file(s), {:.2} GB total", files.len(), total_bytes as f64 / 1_073_741_824.0);
+    }
+    if opts.daily_cap > 0 {
+        let done_today = uploader::uploaded_today(&state);
+        if done_today >= opts.daily_cap {
+            eprintln!("daily cap reached: {done_today} upload(s) already recorded today (cap {}) — nothing uploaded. Raise --daily-cap or wait until tomorrow (UTC).", opts.daily_cap);
+            return ExitCode::FAILURE;
+        }
+        let remaining = opts.daily_cap - done_today;
+        if files.len() > remaining {
+            eprintln!("daily cap: only {remaining} of {} file(s) will upload today ({done_today} already done, cap {})", files.len(), opts.daily_cap);
+            files.truncate(remaining);
+        }
+    }
     let classified = if opts.pair_live_photos {
         livephoto::classify(&files, opts.ignore_metadata, !opts.upload_incomplete)
     } else {
@@ -1025,7 +1049,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                     size: std::fs::metadata(f).map(|m| m.len()).unwrap_or(0),
                                     sha1: uploader::sha1_hex(&sha),
                                     media_key: key.to_string(),
-                                    ts: 0,
+                                    ts: uploader::now_secs(),
                                     mtime_ns: uploader::mtime_ns_of(f),
                                 })
                             };
@@ -1667,7 +1691,7 @@ fn watch_cmd(args: &[String]) -> ExitCode {
                                         size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                                         sha1: uploader::sha1_hex(&sha),
                                         media_key: key.to_string(),
-                                        ts: 0,
+                                        ts: uploader::now_secs(),
                                         mtime_ns: uploader::mtime_ns_of(Path::new(path)),
                                     };
                                     uploader::record_state_at(&uploader::state_path(), &entry);
