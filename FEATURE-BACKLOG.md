@@ -73,3 +73,46 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [ ] Duplicate review page (exact-hash groups first; perceptual = report-only, never auto-delete)
 - [ ] Deleted-duplicate tombstones in state DB (Immich #23897 lesson)
 - [ ] Places/things already via Google endpoint; face groups remain blocked (no web RPC)
+
+## Research round 2 additions (2026-12-17: HN/YC, Reddit/XDA, GitHub ecosystem, top closed-source apps)
+
+### From top apps (Google Photos/Drive, iCloud, Dropbox, OneDrive, Samsung, VLC/mpv/Poweramp, LocalSend/ShareDrop)
+- [ ] Status pill with Photos vocabulary (Preparing/Backing up n remaining/Complete/Paused/Off) — gphotos top bar
+- [ ] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive/Immich pattern)
+- [ ] Player seek-bar hover timestamp tooltip; wheel seek over bar (mpv)
+- [ ] Resume Ask/Never/Always setting (VLC); double-click fullscreen; space/k hints in help card
+- [ ] Upload source + quality + size in per-item Info panel (Photos provenance)
+- [ ] Pre-flight limits surfacing (photo ≤200MB/200MP, video ≤10GB) with named skip reasons (OneDrive catalogue pattern)
+- [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
+- [ ] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI + app
+- [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists
+- [ ] Keyboard-first grid navigation + focus-visible + screen-reader labels (a11y round)
+- [ ] Date scrubber label over scrollbar while scrubbing the month rail (OneDrive)
+- [ ] Editable auto-tags with remove (OneDrive info-pane pattern) — if tag RPC ever lands
+
+### From communities (Reddit/XDA/DataHoarder pain, ranked by recurrence)
+- [ ] Persistent queue with per-file retry panel + errors export (partially done: --errors-file)
+- [ ] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode
+- [ ] Hash cache by path+size+mtime so reruns don't re-hash everything
+- [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
+- [ ] Tombstones for deleted duplicates in state DB (Immich #23897 lesson)
+- [ ] Quota projection + trash-aware accounting in storage reports
+- [ ] Bookmarks/import from Takeout JSON sidecars + filename-date fallback chain audit
+
+### From GitHub ecosystem (Immich/PhotoPrism/rclone/gallery-dl/gotohp requests)
+- [ ] Sharing improvements are the #1 ecosystem ask (Immich #12614: 1020 reactions) — blocked on Google web RPC limits; keep web-handoff honest
+- [ ] Timeline view + memories are top PhotoPrism asks — gphotos has timeline/rail; memories need server data we don't have
+- [ ] Negative search filters (NOT operator) for local file: search
+- [ ] Smart/conditional albums (saved filter albums)
+- [ ] Live Photo zip download including partner files; Motion Photo (MicroVideo) support
+- [ ] Watch folders with notify crate + debounce + startup sweep (replaces shell watcher long-term)
+- [ ] EXIF orientation correctness pass + kamadak-exif evaluation (crate shortlist in research)
+- [ ] Doctor/preflight command: credentials, quota, proxy-size probe, config validation in one pass
+- [ ] aarch64 Linux/macOS release artifacts (people ask; CI matrix extension)
+- [ ] Notify-only update check (24h cached, opt-out) — never silent self-update
+
+### Deliberately not (with reasons)
+- [ ] Ask-Photos-style LLM search — mobile-only at Google, no third-party API basis
+- [ ] Face-group auto-sharing without preview — imperfect matching leaks
+- [ ] Silent last-writer-wins conflict copies — surface conflicts explicitly instead
+- [ ] Perceptual-hash auto-delete — report-only forever; exact hash is the action tier

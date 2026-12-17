@@ -65,6 +65,8 @@ fn print_help() {
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
+         \x20 --max-files <n>     stop after n files (0 = no cap)\n\
+         \x20 -                  read file paths from stdin (one per line) in upload\n\
          \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\n\
          \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\
          \x20 --upload-incomplete-live-photos  upload unpaired halves as singles\n\
@@ -306,6 +308,7 @@ struct UploadArgs {
     disable_filter: bool,
     dry_run: bool,
     errors_file: String,
+    max_files: usize,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -327,6 +330,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         disable_filter: false,
         dry_run: false,
         errors_file: String::new(),
+        max_files: 0,
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -356,6 +360,11 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
             "--errors-file" => out.errors_file = next(&mut i)?,
+            "--max-files" => {
+                let v = next(&mut i)?;
+                out.max_files = v.parse().map_err(|_| format!("--max-files needs a number, got {v}"))?;
+            }
+            "-" => out.paths.push(PathBuf::from("-")),
             other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
             other => out.paths.push(PathBuf::from(other)),
         }
@@ -618,13 +627,24 @@ fn upload_cmd(args: &[String]) -> ExitCode {
             }
         }
     }
-    for p in &opts.paths {
+    for p in opts.paths.iter().filter(|p| p.as_os_str() != "-") {
         if let Err(e) = std::fs::metadata(p) {
             eprintln!("invalid upload path {:?}: {e}", p.to_string_lossy());
             return ExitCode::FAILURE;
         }
     }
-    let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
+    let input_paths: Vec<PathBuf> = if opts.paths.len() == 1 && opts.paths[0].as_os_str() == "-" {
+        let mut buf = String::new();
+        let _ = std::io::stdin().read_to_string(&mut buf);
+        parse_path_lines(&buf)
+    } else {
+        opts.paths.clone()
+    };
+    let mut files = expand_inputs(&input_paths, opts.recursive, &opts.exclude, !opts.disable_filter);
+    if opts.max_files > 0 && files.len() > opts.max_files {
+        eprintln!("photodrop: --max-files {} caps {} file(s) to the first {}", opts.max_files, files.len(), opts.max_files);
+        files.truncate(opts.max_files);
+    }
     let (quality, model) = if opts.quota {
         (3i64, "Pixel 8")
     } else if opts.saver {
@@ -1057,5 +1077,24 @@ mod tests {
             Some("androidId=abc0123&Email=m%40e.com&Token=TOK&service=x")
         );
         assert_eq!(parse_adb_credential("nothing"), None);
+    }
+}
+
+fn parse_path_lines(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn parse_path_lines_skips_blanks_and_comments() {
+        let got = parse_path_lines("/a/b.jpg\n\n# comment\n ; another\n/c d.mp4\n");
+        assert_eq!(got, vec![PathBuf::from("/a/b.jpg"), PathBuf::from("/c d.mp4")]);
     }
 }

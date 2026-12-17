@@ -738,7 +738,10 @@ pub fn refresh_bearer(cred: &Credential) -> Result<(String, i64), String> {
 // ---------- credential store (JSON, with legacy gotohp.config migration) ----------
 
 pub fn store_path() -> PathBuf {
-    photodrop_config_dir().join("creds.json")
+    match std::env::var("PHOTODROP_CONFIG") {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => photodrop_config_dir().join("creds.json"),
+    }
 }
 
 fn parse_gotohp_yaml(text: &str) -> (Vec<Credential>, Option<String>) {
@@ -1525,7 +1528,10 @@ pub fn sha1_hex(digest: &[u8; 20]) -> String {
 }
 
 pub fn state_path() -> PathBuf {
-    photodrop_config_dir().join("state.json")
+    match std::env::var("PHOTODROP_STATE") {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => photodrop_config_dir().join("state.json"),
+    }
 }
 
 pub fn load_state_at(path: &Path) -> Vec<StateEntry> {
