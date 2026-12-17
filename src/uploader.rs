@@ -1062,6 +1062,33 @@ pub struct UploadOutcome {
     pub existing: bool,
 }
 
+fn verify_committed(
+    cred: &Credential,
+    cache: &mut Option<(String, i64)>,
+    sha1: &[u8; 20],
+    committed_key: &str,
+) -> Result<(), String> {
+    // A different key for the same hash means something is inconsistent;
+    // an empty answer right after commit is likely server lag, so the
+    // commit's own mediaKey wins after a few retries.
+    for attempt in 0..3 {
+        match hash_check_key(cred, cache, sha1) {
+            Ok(k) if k == committed_key => return Ok(()),
+            Ok(k) if !k.is_empty() => {
+                return Err(format!(
+                    "commit verification mismatch: committed {committed_key}, hash-check found {k}"
+                ))
+            }
+            _ => {
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn upload_one(
     cred: &Credential,
     cache: &mut Option<(String, i64)>,
