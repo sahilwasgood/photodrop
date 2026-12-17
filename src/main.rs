@@ -1590,6 +1590,18 @@ fn doctor_cmd() -> ExitCode {
         }
         None => report("credential", false, "none — run: photodrop creds add --from-browser"),
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let creds_path = uploader::photodrop_config_dir().join("creds.json");
+        match std::fs::metadata(&creds_path) {
+            Ok(m) => {
+                let mode = m.permissions().mode() & 0o777;
+                report("creds permissions", mode == 0o600, &format!("{:03o} on {}", mode, creds_path.to_string_lossy()));
+            }
+            Err(_) => report("creds permissions", false, "creds.json not found yet"),
+        }
+    }
     let entries = uploader::load_state_at(&uploader::state_path());
     report("resume state", true, &format!("{} uploaded file(s) remembered", entries.len()));
     // Config dir must be writable for credentials + resume state.

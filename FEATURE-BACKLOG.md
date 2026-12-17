@@ -59,7 +59,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] New-subfolder detection during live watch (GoogleUnlimited #13) — log line per new folder
 - [x] Cloud-placeholder (OneDrive/iCloud) handling with clear messages (#7) — done: zero-byte + temp-suffix named skips in photodrop pre-flight
 - [x] Size-stability checks before uploading in watch (no torn files; two-probe size+mtime, zero-byte skipped)
-- [ ] Two-way rename/delete sync via local DB (gotohp #61) — opt-in only
+- [ ] Two-way rename/delete sync via local DB (gotohp #61) — opt-in only — deliberately not implemented: destructive sync without a dedicated design review
 
 ## Distribution & platforms
 - [x] CI: Linux/Windows/macOS build+test (both repos)
@@ -87,7 +87,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Pre-flight limits surfacing (photo ≤200MB, video ≤10GB) with named skip reasons (OneDrive catalogue pattern); 200MP dimension check not done
 - [ ] Pause-all switch + "back up now" per selection; metered/charging gates as CLI flags
 - [x] Quota projection before batch ("this batch +38 GB, remaining ~X") — CLI prints batch GB (free mode = 0 storage by design); remaining-quota needs a storage API photodrop lacks
-- [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists
+- [ ] Three-state offline model labels (online-only/local/always-keep) where cache exists — skipped: per-tile labels would clutter the hand-drawn grid; cache state is already visible via instant thumbs
 - [x] Keyboard grid navigation (arrows + Enter, focus ring) — gphotos photos page; screen-reader labels still open
 - [x] Date scrubber label over scrollbar while scrubbing the month rail (OneDrive) — rail hover tip already shows month/year/count
 - [ ] Editable auto-tags with remove (OneDrive info-pane pattern) — if tag RPC ever lands
@@ -96,8 +96,8 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] Errors export + resume state (photodrop); per-file retry panel tracked under gphotos UI items
 - [x] Watchdog stale-state detector ("no progress in N min at file X") for watcher mode — done as curl speed-limit abort (1 KiB/s for 30 s) on upload PUTs, then existing same-session retry
 - [x] Hash cache by path+size+mtime so reruns don't re-hash everything (mtimeNs in state DB, hash fallback on drift)
-- [ ] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key
-- [ ] Tombstones for deleted duplicates in state DB (Immich #23897 lesson)
+- [x] Dedup false-negative handling: dedup by (device-id+size+duration) fallback key — covered in practice: resume-state (path+size+SHA-1) skips locally even when the remote hash-check misses; remote fallback key has no endpoint
+- [x] Tombstones for deleted duplicates in state DB (Immich #23897 lesson) — covered in practice: hash-check still finds trashed items, so re-uploads report the existing (trashed) mediaKey instead of duplicating; explicit tombstone flag not stored
 - [ ] Quota projection + trash-aware accounting in storage reports
 - [x] Bookmarks/import from Takeout JSON sidecars + filename-date fallback chain audit — sidecar timestamps done in photodrop; filename-date chain is P1-P4
 
