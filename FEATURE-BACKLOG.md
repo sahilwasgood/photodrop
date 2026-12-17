@@ -48,7 +48,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 
 ## Playback (gphotos)
 - [x] In-app streaming player, hover previews, per-file resume
-- [ ] Resume prompt Ask/Never/Always setting (VLC lesson) instead of silent resume
+- [x] Resume prompt Ask/Never/Always setting (VLC lesson) — done: tri-state in Settings, "pick up from…?" pill
 - [x] Seek-bar hover timestamp tooltip (mpv lesson); wheel seek ±10s over bar — already in player (uosc port)
 - [x] Double-click fullscreen; space/k play-pause discoverability in help card — already in player + help card
 - [x] Playback settings section (auto-hide timing never/auto/always, seek steps) — already a Settings card (hide timing, seek step, slideshow)
