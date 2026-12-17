@@ -1549,6 +1549,33 @@ fn new_files(files: &[PathBuf], entries: &[uploader::StateEntry]) -> Vec<PathBuf
         .collect()
 }
 
+fn collect_dirs(roots: &[PathBuf], recursive: bool, exclude: &str) -> Vec<PathBuf> {
+    fn walk(dir: &Path, recursive: bool, exclude: &str, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !exclude.is_empty() && name == exclude {
+                    continue;
+                }
+                out.push(p.clone());
+                if recursive {
+                    walk(&p, recursive, exclude, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        if r.is_dir() {
+            out.push(r.clone());
+            walk(r, recursive, exclude, &mut out);
+        }
+    }
+    out
+}
+
 fn watch_cmd(args: &[String]) -> ExitCode {
     let mut interval: u64 = 30;
     let mut once = false;
@@ -1592,8 +1619,27 @@ fn watch_cmd(args: &[String]) -> ExitCode {
     let (watch_creds, watch_selected) = uploader::load_store();
     let watch_cred = uploader::find_credential(&watch_creds, &opts.account, &watch_selected).cloned();
     let mut last_uploaded: Vec<(PathBuf, String)> = Vec::new();
+    let mut known_dirs: std::collections::HashSet<PathBuf> = Default::default();
     loop {
         last_uploaded = Vec::new();
+        // Notice folders that appear while watching (GoogleUnlimited #13):
+        // silent on the first sweep, one line per genuinely new folder.
+        {
+            let now_dirs: std::collections::HashSet<PathBuf> =
+                collect_dirs(&opts.paths, opts.recursive, &opts.exclude).into_iter().collect();
+            if !known_dirs.is_empty() {
+                let mut fresh: Vec<&PathBuf> = now_dirs.difference(&known_dirs).collect();
+                fresh.sort();
+                for d in fresh {
+                    if opts.recursive {
+                        eprintln!("watch: new folder detected: {}", d.to_string_lossy());
+                    } else {
+                        eprintln!("watch: new folder detected: {} (pass --recursive to watch inside it)", d.to_string_lossy());
+                    }
+                }
+            }
+            known_dirs = now_dirs;
+        }
         let files = expand_inputs(&opts.paths, opts.recursive, &opts.exclude, !opts.disable_filter);
         let entries = uploader::load_state_at(&uploader::state_path());
         let fresh = new_files(&files, &entries);
