@@ -79,8 +79,8 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 ## Research round 2 additions (2026-12-17: HN/YC, Reddit/XDA, GitHub ecosystem, top closed-source apps)
 
 ### From top apps (Google Photos/Drive, iCloud, Dropbox, OneDrive, Samsung, VLC/mpv/Poweramp, LocalSend/ShareDrop)
-- [ ] Status pill with Photos vocabulary (Preparing/Backing up n remaining/Complete/Paused/Off) — gphotos top bar
-- [ ] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive/Immich pattern)
+- [x] Status pill with Photos vocabulary (Preparing upload/Backing up · n/total/Paused) — gphotos top bar
+- [x] Drag-over overlay "Drop to upload / to ‹album›" (Photos/Drive/Immich pattern), Xvfb-verified via force flag
 - [ ] Player seek-bar hover timestamp tooltip; wheel seek over bar (mpv)
 - [ ] Resume Ask/Never/Always setting (VLC); double-click fullscreen; space/k hints in help card
 - [ ] Upload source + quality + size in per-item Info panel (Photos provenance)
