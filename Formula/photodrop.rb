@@ -9,8 +9,14 @@ class Photodrop < Formula
   license "MIT"
 
   on_macos do
-    url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-macos-x86_64.tar.gz"
-    sha256 "675ebc1bd734a36942a5139481d03b35f70e8e497cc73320fffbee50dc14e89e"
+    on_arm do
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-macos-arm64.tar.gz"
+      sha256 "13ff85cadf7dc15fbfe7b6c8c3a776cbd064ba230560dfc5b92c4e1a431ea1d5"
+    end
+    on_intel do
+      url "https://github.com/sahilwasgood/photodrop/releases/download/v0.1.0/photodrop-macos-x86_64.tar.gz"
+      sha256 "675ebc1bd734a36942a5139481d03b35f70e8e497cc73320fffbee50dc14e89e"
+    end
   end
 
   on_linux do
