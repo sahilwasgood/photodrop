@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: photodrop-linux-x86_64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: photodrop-windows-x86_64.zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: photodrop-macos-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p pkg
+          cp target/${{ matrix.target }}/release/photodrop pkg/
+          cp README.md pkg/
+          tar -czf ${{ matrix.asset }} -C pkg .
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/photodrop.exe pkg/
+          Copy-Item README.md pkg/
+          Compress-Archive -Path pkg/* -DestinationPath ${{ matrix.asset }}
+      - name: Checksums
+        shell: bash
+        run: sha256sum ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ${{ matrix.asset }} ${{ matrix.asset }}.sha256 --generate-notes --verify-tag
