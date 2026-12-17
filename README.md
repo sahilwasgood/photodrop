@@ -32,7 +32,7 @@ cd photodrop
 photodrop version
 ```
 
-Prebuilt binaries are on the [releases page](https://github.com/sahilwasgood/photodrop/releases/tag/v0.3.0)
+Prebuilt binaries are on the [releases page](https://github.com/sahilwasgood/photodrop/releases/tag/v0.4.0)
 (Linux x86_64/aarch64, macOS, Windows), and `Formula/photodrop.rb` is ready to drop into a Homebrew tap.
 
 **Windows (PowerShell)**
