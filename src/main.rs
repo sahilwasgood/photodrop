@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         Some("doctor") => doctor_cmd(),
         Some("watch") => watch_cmd(&args[1..]),
         Some("organize") => organize_cmd(&args[1..]),
+        Some("stitch") => stitch_cmd(&args[1..]),
         Some("duplicates") | Some("check") => duplicates_cmd(&args[1..]),
         Some(other) => {
             eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
@@ -56,6 +57,7 @@ fn print_help() {
          \x20 photodrop doctor       check curl, credentials and bearer token\n\
          \x20 photodrop watch [options] <dir>...   upload new files as they appear (or --once)\n\
          \x20 photodrop organize [--copy] [--dry-run] [--dest <dir>] <file|dir>...  sort into YYYY/MM folders\n\
+         \x20 photodrop stitch [--out <jpg>] [--width <px>] <photo>...   stack photos vertically into one JPEG\n\
          \x20 photodrop version\n\
          \n\
          Upload options:\n\
@@ -902,6 +904,85 @@ fn power_supply_state() -> Option<(bool, Option<u32>)> {
     #[cfg(not(target_os = "linux"))]
     {
         None
+    }
+}
+
+fn stitch_cmd(args: &[String]) -> ExitCode {
+    let mut out: Option<PathBuf> = None;
+    let mut width: u32 = 1080;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => out = Some(PathBuf::from(v)),
+                    None => {
+                        eprintln!("stitch: --out needs a path");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            "--width" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse().ok()) {
+                    Some(v) => width = v,
+                    None => {
+                        eprintln!("stitch: --width needs a number");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            other if other.starts_with('-') => {
+                eprintln!("stitch: unknown option {other}");
+                return ExitCode::from(2);
+            }
+            other => files.push(PathBuf::from(other)),
+        }
+        i += 1;
+    }
+    if files.len() < 2 || files.len() > 9 {
+        eprintln!("usage: photodrop stitch [--out <jpg>] [--width <px>] <photo>... (2-9 photos)");
+        return ExitCode::from(2);
+    }
+    for f in &files {
+        if !f.is_file() {
+            eprintln!("stitch: not a file: {}", f.to_string_lossy());
+            return ExitCode::FAILURE;
+        }
+    }
+    let dest = out.unwrap_or_else(|| {
+        let stem = files[0]
+            .file_stem()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "stitched".into());
+        std::env::current_dir().unwrap_or_default().join(format!("{stem}-stitched.jpg"))
+    });
+    let mut fc = String::new();
+    for i in 0..files.len() {
+        fc.push_str(&format!("[{i}:v]scale={width}:-2[v{i}];"));
+    }
+    fc.push_str("[v0][v1]vstack=inputs=2[s1]");
+    for i in 2..files.len() {
+        fc.push_str(&format!(";[s{}][v{i}]vstack=inputs=2[s{}]", i - 1, i));
+    }
+    let last = format!("s{}", files.len() - 1);
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+    for f in &files {
+        cmd.arg("-i").arg(f);
+    }
+    cmd.args(["-filter_complex", &fc, "-map", &format!("[{last}]"), "-frames:v", "1", "-q:v", "2"]).arg(&dest);
+    match cmd.status() {
+        Ok(st) if st.success() && dest.is_file() => {
+            println!("{}", serde_json::json!({"out": dest.to_string_lossy(), "inputs": files.len(), "width": width}));
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("stitch: ffmpeg failed (needs ffmpeg with image2/vstack support)");
+            ExitCode::FAILURE
+        }
     }
 }
 
