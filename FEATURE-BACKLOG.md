@@ -13,6 +13,7 @@ Poweramp, Dropbox/OneDrive/iCloud). This file grows as research rounds land.
 - [x] `--errors-file` for retry lists; `--dry-run`; `duplicates`/`check` remote probe
 - [x] Retry-After-aware commit retries; `TokenEncrypted`/challenge errors explained
 - [x] Pause/resume + persistent staged queue in gphotos (gotohp #58/#26)
+- [x] In-app upload progress (top-bar "Uploading n/total" during batches)
 - [ ] Global rate bucket ≤480 RPC/min with cooperative pause-all on 429
 - [ ] Verify-after-commit (re-query by mediaKey before marking done/deleting local)
 - [ ] `--check-only` full report (new/exists/failed counts without uploading)
