@@ -1508,6 +1508,71 @@ pub fn commit_blueprint(
     Err(last_err)
 }
 
+
+// ---------- local resume state (path+size+sha1 -> mediaKey) ----------
+
+#[derive(Clone, Debug)]
+pub struct StateEntry {
+    pub path: String,
+    pub size: u64,
+    pub sha1: String,
+    pub media_key: String,
+    pub ts: i64,
+}
+
+pub fn sha1_hex(digest: &[u8; 20]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn state_path() -> PathBuf {
+    photodrop_config_dir().join("state.json")
+}
+
+pub fn load_state_at(path: &Path) -> Vec<StateEntry> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![];
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return vec![];
+    };
+    v.get("entries")
+        .and_then(|e| e.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| {
+                    Some(StateEntry {
+                        path: x.get("path")?.as_str()?.to_string(),
+                        size: x.get("size")?.as_u64()?,
+                        sha1: x.get("sha1")?.as_str()?.to_string(),
+                        media_key: x.get("mediaKey")?.as_str()?.to_string(),
+                        ts: x.get("ts").and_then(|t| t.as_i64()).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn record_state_at(path: &Path, entry: &StateEntry) -> bool {
+    let mut entries = load_state_at(path);
+    entries.retain(|e| e.sha1 != entry.sha1);
+    entries.push(entry.clone());
+    let value = serde_json::json!({
+        "entries": entries.iter().map(|e| serde_json::json!({
+            "path": e.path, "size": e.size, "sha1": e.sha1,
+            "mediaKey": e.media_key, "ts": e.ts,
+        })).collect::<Vec<_>>(),
+    });
+    write_secret(path, &value.to_string())
+}
+
+pub fn state_lookup(entries: &[StateEntry], sha1: &str, size: u64) -> Option<String> {
+    entries
+        .iter()
+        .find(|e| e.sha1 == sha1 && e.size == size)
+        .map(|e| e.media_key.clone())
+}
+
 pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str) -> (bool, String) {
     let (creds, selected) = load_store();
     let Some(cred) = find_credential(&creds, account, &selected) else {
@@ -1666,5 +1731,31 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+}
+
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn state_roundtrip_and_lookup() {
+        let dir = std::env::temp_dir().join(format!("photodrop-state-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("state.json");
+        let entry = StateEntry {
+            path: "/tmp/a.jpg".into(),
+            size: 42,
+            sha1: "abc123".into(),
+            media_key: "KEY1".into(),
+            ts: 7,
+        };
+        assert!(record_state_at(&path, &entry));
+        let loaded = load_state_at(&path);
+        assert_eq!(state_lookup(&loaded, "abc123", 42).as_deref(), Some("KEY1"));
+        assert_eq!(state_lookup(&loaded, "abc123", 43), None);
+        assert_eq!(state_lookup(&loaded, "zzz", 42), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -33,7 +33,7 @@ fn main() -> ExitCode {
         Some("creds") => creds_cmd(&args[1..]),
         Some("upload") => upload_cmd(&args[1..]),
         Some("verify") => verify_cmd(),
-        Some("duplicates") => duplicates_cmd(&args[1..]),
+        Some("duplicates") | Some("check") => duplicates_cmd(&args[1..]),
         Some(other) => {
             eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
             ExitCode::from(2)
@@ -64,6 +64,8 @@ fn print_help() {
          \x20 --date-from-filename     media date from filename (e.g. IMG_20240709_182027.jpg)\n\
          \x20 --disable-filter   upload any file type\n\
          \x20 --dry-run         hash files and print what would happen (no upload)\n\
+         \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
+         \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\n\
          \x20 --pair-live-photos  pair Apple Live Photos (metadata or filename)\
          \x20 --upload-incomplete-live-photos  upload unpaired halves as singles\n\
          \n\
@@ -303,6 +305,7 @@ struct UploadArgs {
     date_from_filename: bool,
     disable_filter: bool,
     dry_run: bool,
+    errors_file: String,
     pair_live_photos: bool,
     upload_incomplete: bool,
     update_existing: bool,
@@ -323,6 +326,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         date_from_filename: false,
         disable_filter: false,
         dry_run: false,
+        errors_file: String::new(),
         pair_live_photos: false,
         upload_incomplete: false,
         update_existing: false,
@@ -351,6 +355,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--account" => out.account = next(&mut i)?,
             "--album" => out.album = next(&mut i)?,
             "--exclude" => out.exclude = next(&mut i)?,
+            "--errors-file" => out.errors_file = next(&mut i)?,
             other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
             other => out.paths.push(PathBuf::from(other)),
         }
@@ -665,6 +670,13 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     let mut succeeded_keys: Vec<(PathBuf, String)> = Vec::new();
     let (mut succeeded, mut failed, mut skipped) = (0usize, 0usize, 0usize);
 
+    let state_enabled = std::env::var("PHOTODROP_NO_STATE").map(|v| v != "1").unwrap_or(true);
+    let state_file = uploader::state_path();
+    let mut state: Vec<uploader::StateEntry> = if state_enabled {
+        uploader::load_state_at(&state_file)
+    } else {
+        vec![]
+    };
     let classified = if opts.pair_live_photos {
         livephoto::classify(&files, opts.ignore_metadata, !opts.upload_incomplete)
     } else {
@@ -674,9 +686,11 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         }
     };
     let warnings = classified.warnings;
-    for work in &classified.work {
+    let total_work = classified.work.len();
+    for (wi, work) in classified.work.iter().enumerate() {
         match work {
             livephoto::Work::Single(f) => {
+                eprintln!("[{}/{}] {}", wi + 1, total_work, f.to_string_lossy());
                 let ts_override = if opts.date_from_filename {
                     date_from_filename(f)
                 } else {
@@ -686,10 +700,43 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                     force: opts.force,
                     timestamp_override: ts_override,
                 };
-                match uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts) {
+                // Resume state: identical content already uploaded in an
+                // earlier run is skipped without any network call.
+                let (file_sha, state_hit) = if state_enabled {
+                    match uploader::sha1_file(f) {
+                        Ok(sha) => {
+                            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                            let hit = uploader::state_lookup(&state, &uploader::sha1_hex(&sha), size);
+                            (Some(sha), hit)
+                        }
+                        Err(_) => (None, None),
+                    }
+                } else {
+                    (None, None)
+                };
+                let outcome_res = if let Some(key) = state_hit {
+                    Ok(uploader::UploadOutcome { media_key: key, existing: true })
+                } else {
+                    uploader::upload_one(&cred, &mut cache, f, quality, model, &up_opts)
+                };
+                match outcome_res {
                     Ok(outcome) if outcome.existing => {
                         skipped += 1;
                         succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                        if state_enabled {
+                            if let Some(sha) = file_sha {
+                                let entry = uploader::StateEntry {
+                                    path: f.to_string_lossy().into_owned(),
+                                    size: std::fs::metadata(f).map(|m| m.len()).unwrap_or(0),
+                                    sha1: uploader::sha1_hex(&sha),
+                                    media_key: outcome.media_key.clone(),
+                                    ts: 0,
+                                };
+                                uploader::record_state_at(&state_file, &entry);
+                                state.retain(|e| e.sha1 != entry.sha1);
+                                state.push(entry);
+                            }
+                        }
                         results.push(serde_json::json!({
                             "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
                             "success": false, "skipped": true, "mediaKey": outcome.media_key,
@@ -698,6 +745,20 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                     Ok(outcome) => {
                         succeeded += 1;
                         succeeded_keys.push((f.clone(), outcome.media_key.clone()));
+                        if state_enabled {
+                            if let Some(sha) = file_sha {
+                                let entry = uploader::StateEntry {
+                                    path: f.to_string_lossy().into_owned(),
+                                    size: std::fs::metadata(f).map(|m| m.len()).unwrap_or(0),
+                                    sha1: uploader::sha1_hex(&sha),
+                                    media_key: outcome.media_key.clone(),
+                                    ts: 0,
+                                };
+                                uploader::record_state_at(&state_file, &entry);
+                                state.retain(|e| e.sha1 != entry.sha1);
+                                state.push(entry);
+                            }
+                        }
                         results.push(serde_json::json!({
                             "path": f.to_string_lossy(), "paths": [f.to_string_lossy()],
                             "success": true, "mediaKey": outcome.media_key,
@@ -716,6 +777,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                 }
             }
             livephoto::Work::Pair { photo, video } => {
+                eprintln!("[{}/{}] pair: {} + {}", wi + 1, total_work, photo.to_string_lossy(), video.to_string_lossy());
                 let pair_opts = livephoto::PairOpts {
                     update_existing: opts.update_existing,
                     delete: opts.delete,
@@ -790,6 +852,17 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     }
     if let Some(note) = album_note {
         summary["album"] = note;
+    }
+    if !opts.errors_file.is_empty() {
+        let lines: Vec<String> = results
+            .iter()
+            .filter(|r| r["success"] == false && r.get("skipped").map(|v| v.as_bool() != Some(true)).unwrap_or(true))
+            .filter_map(|r| r["path"].as_str().map(|x| x.to_string()))
+            .collect();
+        let body = if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) };
+        if let Err(e) = std::fs::write(&opts.errors_file, body) {
+            eprintln!("warning: could not write errors file: {e}");
+        }
     }
     println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
     if failed > 0 || album_failed {
