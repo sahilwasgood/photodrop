@@ -37,6 +37,7 @@ fn main() -> ExitCode {
         Some("watch") => watch_cmd(&args[1..]),
         Some("organize") => organize_cmd(&args[1..]),
         Some("stitch") => stitch_cmd(&args[1..]),
+        Some("split") => split_cmd(&args[1..]),
         Some("duplicates") | Some("check") => duplicates_cmd(&args[1..]),
         Some(other) => {
             eprintln!("photodrop: unknown command '{other}'\nRun 'photodrop help'.");
@@ -58,6 +59,7 @@ fn print_help() {
          \x20 photodrop watch [options] <dir>...   upload new files as they appear (or --once)\n\
          \x20 photodrop organize [--copy] [--dry-run] [--dest <dir>] <file|dir>...  sort into YYYY/MM folders\n\
          \x20 photodrop stitch [--out <jpg>] [--width <px>] <photo>...   stack photos vertically into one JPEG\n\
+         \x20 photodrop split [--max-gb <n>] [--reencode] <video>   split into <=n GiB parts (default 9) for the 10 GB server cap\n\
          \x20 photodrop version\n\
          \n\
          Upload options:\n\
@@ -454,7 +456,7 @@ fn oversize_reason(path: &Path) -> Option<&'static str> {
     let size = std::fs::metadata(path).map(|m| m.len()).ok()?;
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     if VIDEO_EXTS.contains(&ext.as_str()) && size > 10 * 1024 * 1024 * 1024 {
-        Some("video exceeds the Google Photos 10 GB limit")
+        Some("video exceeds the Google Photos 10 GB limit — split it first (photodrop split <file>)")
     } else if PHOTO_EXTS.contains(&ext.as_str()) && size > 200 * 1024 * 1024 {
         Some("photo exceeds the Google Photos 200 MB limit")
     } else {
@@ -988,6 +990,111 @@ fn stitch_cmd(args: &[String]) -> ExitCode {
         }
         _ => {
             eprintln!("stitch: ffmpeg failed (needs ffmpeg with image2/vstack support)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn split_cmd(args: &[String]) -> ExitCode {
+    let mut max_gb: f64 = 9.0;
+    let mut reencode = false;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--reencode" => reencode = true,
+            "--max-gb" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse().ok()) {
+                    Some(v) if v > 0.0 => max_gb = v,
+                    _ => {
+                        eprintln!("split: --max-gb needs a positive number");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            other if other.starts_with('-') => {
+                eprintln!("split: unknown option {other}");
+                return ExitCode::from(2);
+            }
+            other => files.push(PathBuf::from(other)),
+        }
+        i += 1;
+    }
+    if files.len() != 1 {
+        eprintln!("usage: photodrop split [--max-gb <n>] [--reencode] <video>");
+        return ExitCode::from(2);
+    }
+    let src = &files[0];
+    let Ok(meta) = std::fs::metadata(src) else {
+        eprintln!("split: cannot read {}", src.to_string_lossy());
+        return ExitCode::FAILURE;
+    };
+    let size = meta.len() as f64;
+    let max_bytes = max_gb * 1_073_741_824.0;
+    if size <= max_bytes {
+        println!("{}", serde_json::json!({"path": src.to_string_lossy(), "parts": [src.to_string_lossy()], "note": "already within the limit"}));
+        return ExitCode::SUCCESS;
+    }
+    let dur = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(src)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
+        .filter(|d| *d > 0.0);
+    let Some(dur) = dur else {
+        eprintln!("split: ffprobe could not read the duration (is ffmpeg installed?)");
+        return ExitCode::FAILURE;
+    };
+    let seg_secs = max_bytes * dur / size;
+    let stem = src.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
+    let ext = src.extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+    let dir = src.parent().unwrap_or(Path::new("."));
+    let pattern = dir.join(format!("{}.part%03d.{}", stem, ext));
+    // Stream-copy cuts only land on keyframes (fast, lossless, but a part
+    // can overshoot when keyframes are sparse — flagged in the report).
+    // --reencode forces keyframes at every boundary for exact part sizes.
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(src)
+        .args(["-map", "0"]);
+    if reencode {
+        cmd.args([
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+            "-force_key_frames", &format!("expr:gte(t,n_forced*{seg_secs:.3})"),
+            "-c:a", "aac", "-b:a", "128k",
+        ]);
+    } else {
+        cmd.args(["-c", "copy"]);
+    }
+    cmd.args(["-f", "segment", "-segment_time", &format!("{seg_secs:.3}"), "-reset_timestamps", "1"])
+        .arg(&pattern);
+    let st = cmd.status();
+    match st {
+        Ok(s) if s.success() => {
+            let mut parts: Vec<(String, u64)> = Vec::new();
+            for n in 0..10000 {
+                let cand = dir.join(format!("{}.part{:03}.{}", stem, n, ext));
+                match std::fs::metadata(&cand) {
+                    Ok(m) if m.len() > 0 => parts.push((cand.to_string_lossy().into_owned(), m.len())),
+                    _ => break,
+                }
+            }
+            let oversize: Vec<&(String, u64)> = parts.iter().filter(|(_, sz)| *sz as f64 > 10.0 * 1_073_741_824.0).collect();
+            for (p, sz) in &parts {
+                eprintln!("split: {p} ({:.2} GB)", *sz as f64 / 1_073_741_824.0);
+            }
+            println!("{}", serde_json::json!({
+                "source": src.to_string_lossy(),
+                "segmentSeconds": seg_secs,
+                "parts": parts.iter().map(|(p, sz)| serde_json::json!({"path": p, "size": sz})).collect::<Vec<_>>(),
+                "oversizeParts": oversize.len(),
+            }));
+            if oversize.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        _ => {
+            eprintln!("split: ffmpeg failed");
             ExitCode::FAILURE
         }
     }
@@ -2180,7 +2287,7 @@ mod cli_tests {
         let f = std::fs::File::create(&bigv).unwrap();
         f.set_len(10 * 1024 * 1024 * 1024 + 1).unwrap();
         drop(f);
-        assert_eq!(oversize_reason(&bigv), Some("video exceeds the Google Photos 10 GB limit"));
+        assert_eq!(oversize_reason(&bigv), Some("video exceeds the Google Photos 10 GB limit — split it first (photodrop split <file>)"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
