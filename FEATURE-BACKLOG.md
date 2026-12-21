@@ -160,3 +160,36 @@ Inventoried via GitHub API trees + docs (sparse checkout in /tmp, not vendored):
 - Hybrid Pixel 10 AI split-identity, MDD model seeding, FontsProvider: server-gated Android AI stack, no desktop basis.
 - ELA/DQT forensics, document scanner edge detection, QR/VietQR scan (no camera), ambient OLED burn-in shift: niche/Android.
 - Auto-geo upload interceptor: desktop has no device GPS; IP geolocation would be wrong data — never stamp guessed coords.
+
+## Research round 4 (2026-12-21: Plexo + low-resource/fast transfer patterns)
+Source: `anmolkapil/plexo` (MIT, Electron/TS download manager, ~3.3 MB repo) read via GitHub API:
+core = `src/main/download/chunkDownloader.ts` (parallel Range chunks, wanted-bytes
+handover between streams, version checks), `concurrency.ts` (adaptive streams per
+network: double when all answered, back off on refusals, disk-patience caps —
+credited to Gopeed/aria2/Surge patterns), `probe.ts` (range/size/version probing),
+`sparseFile.ts` + `savedProgress.ts` (preallocated sparse files + resumable state),
+`network/deviceBinding.ts` (SO_BINDTODEVICE on Linux / IP_UNICAST_IF on Windows /
+source-address on macOS), `network/interfaces.ts` + `routes.ts` (interface
+enumeration), `reporting.ts` + ThroughputChart (live speed reporting).
+
+### Transferable to our upload/download paths
+- [x] Per-connection interface binding with round-robin across parallel upload
+  threads (`photodrop --bind <iface>` repeatable, curl `interface=` per thread;
+  needs an interface with a real route — verified curl semantics locally)
+- [x] Live speed reporting: per-file MB/s in photodrop stderr; gphotos pill
+  shows MB/s during native batches (Plexo ThroughputChart analog, simplified)
+- [x] Streamed transfers: downloads go straight to disk (no whole-file RAM),
+  ZIP packs from temp files with streaming CRC; uploads already stream
+- [x] Resume across restarts: state DB (path+size+mtime+SHA-1) + staged queue;
+  in-flight single PUT still restarts from byte 0 (protocol has no range-resume)
+- [x] 100 GB-class files: server caps items at 10 GB/video and 200 MB/photo, so
+  `photodrop split [--reencode]` cuts videos into uploadable parts (copy mode
+  cuts at keyframes; --reencode forces exact boundaries)
+- [ ] Segmented single-file downloads via Range (Plexo chunkDownloader): fife
+  CDN range support unverified; batch downloads already parallelize by file in
+  photodrop/GUI flows — revisit with a live Range probe per item type
+- [ ] Adaptive concurrency (Plexo concurrency.ts): our fixed --threads + rate
+  bucket is the deliberate simplification; adapt only if server refusals appear
+- [ ] Hedged/racing slow chunks: needs segmented single-file transfers first
+- OS-level multipath (MPTCP/bonding) remains out of app scope: --bind per
+  thread is the portable 80% (distinct NICs aggregate; one NIC does not).
