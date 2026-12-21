@@ -870,6 +870,26 @@ fn temp_path(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("gphotos-up-{tag}-{}-{nanos}", std::process::id()))
 }
 
+thread_local! {
+    static CUR_INTERFACE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+static INTERFACES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub fn set_interfaces(list: Vec<String>) {
+    let _ = INTERFACES.set(list);
+}
+
+// Worker threads pick their interface round-robin (Plexo-style combining:
+// each parallel upload stream rides a different NIC when given several).
+pub fn bind_thread(idx: usize) {
+    if let Some(list) = INTERFACES.get() {
+        if !list.is_empty() {
+            let iface = list[idx % list.len()].clone();
+            CUR_INTERFACE.with(|c| *c.borrow_mut() = Some(iface));
+        }
+    }
+}
+
 fn curl_req(
     method: &str,
     url: &str,
@@ -880,6 +900,9 @@ fn curl_req(
     let hdr_path = temp_path("hdr");
     let mut body_temp: Option<PathBuf> = None;
     let mut cfg = format!("url = {}\n", curl_quote(url));
+    if let Some(iface) = CUR_INTERFACE.with(|c| c.borrow().clone()) {
+        cfg.push_str(&format!("interface = {}\n", curl_quote(&iface)));
+    }
     for (k, v) in headers {
         cfg.push_str(&format!(
             "header = {}\n",
@@ -1716,12 +1739,13 @@ pub fn upload_files_native(files: &[PathBuf], mode: &str, account: &str, threads
     let next = std::sync::atomic::AtomicUsize::new(0);
     let workers = threads.max(1).min(files.len().max(1));
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for w in 0..workers {
             let cred = &cred;
             let limiter = &limiter;
             let slots = &slots;
             let next = &next;
             scope.spawn(move || {
+                bind_thread(w);
                 let mut cache: Option<(String, i64)> = None;
                 loop {
                     let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

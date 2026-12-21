@@ -75,6 +75,7 @@ fn print_help() {
          \x20 --check-only      full new/exists/unsupported report, uploads nothing\n\
          \x20 --daily-cap <n>   stop after n uploads today (0 = no cap; account-safety guard; PHOTODROP_DAILY_CAP env works too)\n\
          \x20 --require-charging  refuse unless AC power is connected (Linux)\n\
+         \x20 --bind <iface>     bind uploads to this interface (repeatable; threads round-robin)\n\
          \x20 --min-battery <pct> refuse below this battery percent (Linux)\n\
          \x20 --errors-file <path>  write failed paths (one per line) for retry\n\
          \x20 --errors-append     append to the errors file instead of replacing it\n\
@@ -328,6 +329,7 @@ struct UploadArgs {
     check_only: bool,
     daily_cap: usize,
     require_charging: bool,
+    binds: Vec<String>,
     min_battery: u32,
     pair_live_photos: bool,
     upload_incomplete: bool,
@@ -356,6 +358,7 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
         check_only: false,
         daily_cap: std::env::var("PHOTODROP_DAILY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         require_charging: false,
+        binds: Vec::new(),
         min_battery: 0,
         pair_live_photos: false,
         upload_incomplete: false,
@@ -389,6 +392,10 @@ fn parse_upload_args(args: &[String]) -> Result<UploadArgs, String> {
             "--errors-append" => out.errors_append = true,
             "--check-only" => out.check_only = true,
             "--require-charging" => out.require_charging = true,
+            "--bind" => {
+                let v = next(&mut i)?;
+                out.binds.push(v);
+            }
             "--min-battery" => {
                 let v = next(&mut i)?;
                 out.min_battery = v.parse().map_err(|_| format!("--min-battery needs a percent, got {v}"))?;
@@ -1121,6 +1128,17 @@ fn upload_cmd(args: &[String]) -> ExitCode {
         }));
         return ExitCode::SUCCESS;
     }
+    if !opts.binds.is_empty() {
+        #[cfg(target_os = "linux")]
+        for b in &opts.binds {
+            if !Path::new(&format!("/sys/class/net/{b}")).exists() {
+                eprintln!("--bind {b}: no such interface on this machine (/sys/class/net/{b} missing)");
+                return ExitCode::from(2);
+            }
+        }
+        uploader::set_interfaces(opts.binds.clone());
+        eprintln!("bind: {} interface(s) in rotation: {}", opts.binds.len(), opts.binds.join(", "));
+    }
     // Batch projection (always printed; free mode costs no storage by design).
     {
         let total_bytes: u64 = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum();
@@ -1183,7 +1201,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let workers = opts.threads.max(1).min(total_work.max(1));
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for w in 0..workers {
             let cred = &cred;
             let limiter = &limiter;
             let slots = &slots;
@@ -1191,6 +1209,7 @@ fn upload_cmd(args: &[String]) -> ExitCode {
             let state_ref = &state;
             let work_ref = &classified.work;
             scope.spawn(move || {
+                uploader::bind_thread(w);
                 let mut cache: Option<(String, i64)> = None;
                 loop {
                     let wi = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1245,12 +1264,15 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                     mtime_ns: uploader::mtime_ns_of(f),
                                 })
                             };
+                            let started = std::time::Instant::now();
                             let outcome_res = if let Some(key) = state_hit {
                                 Ok(uploader::UploadOutcome { media_key: key, existing: true })
                             } else {
                                 limiter.acquire(3);
                                 uploader::upload_one(cred, &mut cache, f, quality, model, &up_opts)
                             };
+                            let elapsed = started.elapsed().as_secs_f64();
+                            let fsize = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
                             match outcome_res {
                                 Ok(outcome) if outcome.existing => (
                                     serde_json::json!({
@@ -1262,6 +1284,9 @@ fn upload_cmd(args: &[String]) -> ExitCode {
                                     1,
                                 ),
                                 Ok(outcome) => {
+                                    if elapsed > 0.05 && fsize > 0 {
+                                        eprintln!("  uploaded {:.2} MB/s ({:.1}s)", fsize as f64 / 1_048_576.0 / elapsed, elapsed);
+                                    }
                                     if opts.delete {
                                         let _ = std::fs::remove_file(f);
                                     }
@@ -1852,6 +1877,9 @@ fn watch_cmd(args: &[String]) -> ExitCode {
             eprintln!("invalid watch path {:?}: {e}", p.to_string_lossy());
             return ExitCode::FAILURE;
         }
+    }
+    if !opts.binds.is_empty() {
+        uploader::set_interfaces(opts.binds.clone());
     }
     let mode = if opts.quota { "quota" } else if opts.saver { "saver" } else { "free" };
     let (watch_creds, watch_selected) = uploader::load_store();
